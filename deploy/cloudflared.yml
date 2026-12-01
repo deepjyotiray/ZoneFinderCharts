@@ -1,0 +1,7 @@
+tunnel: c0e6b8cd-fdec-4425-8c31-4fd8f7b77bc9
+credentials-file: C:\\Users\\autog\\.cloudflared\\c0e6b8cd-fdec-4425-8c31-4fd8f7b77bc9.json
+
+ingress:
+  - hostname: charts.healthymealspot.com
+    service: http://127.0.0.1:8780
+  - service: http_status:404

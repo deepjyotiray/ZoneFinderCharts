@@ -89,6 +89,15 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):  # keep request noise out of the service log
         pass
 
+    def end_headers(self) -> None:
+        # Apply browser security policy to static chart assets as well as API
+        # responses. SimpleHTTPRequestHandler serves the page without going
+        # through _send(), so this must live at the common header boundary.
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", f"frame-ancestors {self.settings.frame_ancestors}")
+        super().end_headers()
+
     # ------------------------------------------------------------------ helpers
     def _client_ip(self) -> str:
         return self.headers.get("CF-Connecting-IP") or self.client_address[0]
@@ -100,9 +109,6 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", f"frame-ancestors {self.settings.frame_ancestors}")
         if self.path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
         for key, value in (headers or {}).items():

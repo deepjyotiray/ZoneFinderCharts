@@ -164,11 +164,15 @@
       }
       // zones made by the code (tools/swing_zones.py) for the timeframe on screen; the server recomputes them
       // when a new candle of that timeframe closes
-      const tf = document.querySelector('[data-tv-tf].active')?.dataset.tvTf || 'M15';
+      const activeTf = () => document.querySelector('[data-tv-tf].active')?.dataset.tvTf || 'M15';
+      const tf = activeTf();
+      if (tf !== lastAlgoTf) window.tvAlgoZones = null;   // never show another timeframe's zones
       if (force || tf !== lastAlgoTf || now - lastAlgoAt > 60000) {
         lastAlgoAt = now; lastAlgoTf = tf;
         const algo = await api(`/zones/algo?${q()}&tf=${encodeURIComponent(tf)}`).catch(() => null);
-        if (mine === epoch && algo) window.tvAlgoZones = algo;
+        // a slow reply for a timeframe that is no longer on screen is dropped; a failed one is retried next poll
+        if (mine === epoch && algo && activeTf() === tf) window.tvAlgoZones = algo;
+        else if (!algo && lastAlgoTf === tf) lastAlgoAt = 0;
       }
       if (force || now - lastValidatedAt > 60000) {
         lastValidatedAt = now;

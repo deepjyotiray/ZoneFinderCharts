@@ -129,6 +129,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", f"frame-ancestors {self.settings.frame_ancestors}")
+        if not self.path.startswith("/api/"):
+            # the page and its scripts: browsers must re-check (cheap 304) so chart changes show without a hard reload
+            self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
     # ------------------------------------------------------------------ helpers

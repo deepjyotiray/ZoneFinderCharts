@@ -322,6 +322,20 @@
       "tf": "M30",
       "side": "resistance",
       "source": "algo"
+    },
+    {
+      "id": "85ed102ed594",
+      "low": 3653.56,
+      "high": 3655.12,
+      "start_time": "2026-11-27T03:45:00+00:00",
+      "end_time": "2026-11-27T09:30:00+00:00",
+      "color": "#e0b83f",
+      "opacity": 0.16,
+      "locked": false,
+      "hidden": false,
+      "created_at": "2026-12-05T19:39:08+00:00",
+      "updated_at": "2026-12-05T19:39:08+00:00",
+      "by": "web"
     }
   ],
   "removed": []

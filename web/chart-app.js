@@ -8,7 +8,7 @@
   let symbol = null, symbols = [], payload = null, loggedIn = false, polling = false, anonymous = false;
   let epoch = 0;                       // bumps when the symbol changes so late responses are dropped
   let clock = { ms: NaN, receivedAt: 0, stale: true };
-  let lastZonesAt = 0, lastValidatedAt = 0, lastPositionsAt = 0, chartBusy = false, quoteBusy = false;
+  let lastZonesAt = 0, lastValidatedAt = 0, lastAlgoAt = 0, lastAlgoTf = "", lastPositionsAt = 0, chartBusy = false, quoteBusy = false;
 
   // ------------------------------------------------------------------ http
   class AuthError extends Error {}
@@ -162,6 +162,14 @@
         if (finder) window.tvFinderPayload = finder;
         if (edits) window.tvZoneEdits = edits;
       }
+      // zones made by the code (tools/swing_zones.py) for the timeframe on screen; the server recomputes them
+      // when a new candle of that timeframe closes
+      const tf = document.querySelector('[data-tv-tf].active')?.dataset.tvTf || 'M15';
+      if (force || tf !== lastAlgoTf || now - lastAlgoAt > 60000) {
+        lastAlgoAt = now; lastAlgoTf = tf;
+        const algo = await api(`/zones/algo?${q()}&tf=${encodeURIComponent(tf)}`).catch(() => null);
+        if (mine === epoch && algo) window.tvAlgoZones = algo;
+      }
       if (force || now - lastValidatedAt > 60000) {
         lastValidatedAt = now;
         const validated = await api(`/zones/validated?${q()}`).catch(() => null);
@@ -226,6 +234,8 @@
       setInterval(() => { if (loggedIn) loadChart(false); }, 3000);
       setInterval(() => { if (loggedIn) loadQuote(); }, 1000);
       setInterval(() => { if (loggedIn) { loadZones(false); loadPositions(false); } }, 5000);
+      // a timeframe switch fetches that timeframe's algo zones at once
+      document.querySelectorAll('[data-tv-tf]').forEach(b => b.addEventListener('click', () => setTimeout(() => loadZones(false), 50)));
     } catch (err) {
       if (err instanceof AuthError) showLogin(); else { setBadge(err.message, true); setTimeout(start, 5000); }
     }

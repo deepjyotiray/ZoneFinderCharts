@@ -33,7 +33,7 @@
       state.drawings.forEach((d, i) => { if (!d.id) d.id = `drawing-${Date.now()}-${i}`; });
       state.magnet = saved.magnet===true?1:Math.max(0,Math.min(2,Number(saved.magnet)||0)); state.keepDrawing = !!saved.keepDrawing;
       state.alerts=Array.isArray(saved.alerts)?saved.alerts:[];
-      if(saved.zoneDisplayVersion===1&&typeof saved.showZones==='boolean')state.showZones=saved.showZones;
+      if(saved.zoneDisplayVersion===2&&typeof saved.showZones==='boolean')state.showZones=saved.showZones;
       if(typeof saved.showManualZones==='boolean')state.showManualZones=saved.showManualZones;
       if(typeof saved.showImportantZones==='boolean')state.showImportantZones=saved.showImportantZones;
       [['showObFvg','showObFvg'],['showLiquidity','showLiquidity'],['showLiquidity','showLiquidity']].forEach(([key,field])=>{if(typeof saved[key]==='boolean')state[field]=saved[key];});
@@ -42,7 +42,7 @@
     } catch (_) { /* local chart preferences are optional */ }
   }
   function savePrefs() {
-    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:1,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
+    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:2,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
     catch (_) { /* browser storage may be disabled */ }
   }
   const layoutKey=()=>`tv-layouts:${window.tvInstrument||'CHART'}`;
@@ -177,8 +177,8 @@
     const share=(a,b)=>Math.max(0,Math.min(Number(a.high),Number(b.high))-Math.max(Number(a.low),Number(b.low)))/Math.max(Number(a.high)-Number(a.low),Number(b.high)-Number(b.low),1e-9);
     const sources=[],counted=Object.fromEntries((payload.manual||[]).map(z=>[z.id,z]));
     (edits.zones||[]).filter(zoneShown).forEach(z=>sources.push({...z,...(counted[z.id]?{touches:counted[z.id].touches,first_touch:counted[z.id].first_touch}:{}),first_touch:z.start_time||counted[z.id]?.first_touch,kind:'manual',tf:'yours'}));
-    // M15 auto zones are not drawn (the user, 5 Dec: delete the 15-min zones); their M15 levels come from tools/swing_zones.py
-    if(state.showZones)for(const tf of ['D1','H4','H1','M5'])for(const z of payload.timeframes?.[tf]?.zones||[])if(!removed.some(x=>share(z,x)>=.5))sources.push({...z,tf});
+    // The old automatic structure zones are not drawn: every automatic zone now comes from the swing-zone finder
+    // (tools/swing_zones.py via /api/v1/zones/algo, see algoChartZones) - the user, 6 Dec: "zones only from the code".
     const rank={D1:0,H4:1,H1:2,M15:3,M5:4,yours:-1},groups=[];
     const related=(a,b)=>{const overlap=Math.min(a.high,b.high)-Math.max(a.low,b.low),narrow=Math.max(.25,Math.min(a.high-a.low,b.high-b.low)),gap=Math.max(0,Math.max(a.low,b.low)-Math.min(a.high,b.high));return overlap/narrow>=.35||gap<=Math.max(.35,narrow*.12);};
     const refresh=g=>{
@@ -194,7 +194,7 @@
     return groups;
   }
   function importantChartZones(groups) {
-    const price=Number(window.tvData?.feed?.bid??window.tvFinderPayload?.price??state.raw.at(-1)?.close);if(!Number.isFinite(price))return groups.filter(z=>z.kind==='manual');
+    const price=Number(window.tvData?.feed?.bid??window.tvFinderPayload?.price??state.raw.at(-1)?.close);if(!Number.isFinite(price))return [...groups.filter(z=>z.kind==='manual'),...algoChartZones()];
     const windowSize=(Number(window.tvData?.feed?.bid)>=10000?300:60),nearLimit=windowSize*2,farLimit=500;
     const tfRank={D1:5,H4:4,H1:3,M15:2,M5:1},rank=z=>{
       const distance=price<z.low?z.low-price:price>z.high?price-z.high:0;
@@ -214,14 +214,21 @@
     // User-drawn zones are explicit chart annotations. Always include them;
     // the shortlist applies only to the automatically detected structure zones.
     const manual=groups.filter(z=>z.kind==='manual');
-    return [...manual,...selected.filter(z=>z.kind!=='manual')];
+    return [...manual,...selected.filter(z=>z.kind!=='manual'),...algoChartZones()];
+  }
+  // Zones from the finder for the timeframe on screen, drawn as boxes with their own start and end times.
+  function algoChartZones() {
+    const algo=window.tvAlgoZones;if(!state.showZones||!algo?.zones)return [];
+    return algo.zones.map(z=>({low:Number(z.low),high:Number(z.high),start_time:z.start,end_time:z.end,first_touch:z.start,
+      kind:'manual',group:'algo',side:z.side,flip:!!z.flip,touches:z.touches,tf:algo.tf,timeframes:[],also:[],
+      color:z.side==='resistance'?'#c62828':'#00897b',opacity:.2}));
   }
   function cachedImportantChartZones() {
-    const payload=window.tvFinderPayload,edits=window.tvZoneEdits,price=Number(window.tvData?.feed?.bid??payload?.price),instrument=window.tvInstrument;
+    const payload=window.tvFinderPayload,edits=window.tvZoneEdits,algo=window.tvAlgoZones,price=Number(window.tvData?.feed?.bid??payload?.price),instrument=window.tvInstrument;
     const cached=state.zoneOverlayCache;
     const showAuto=state.showZones,showManual=state.showManualZones,showImportant=state.showImportantZones;
-    if(cached?.payload===payload&&cached?.edits===edits&&cached?.price===price&&cached?.instrument===instrument&&cached?.showAuto===showAuto&&cached?.showManual===showManual&&cached?.showImportant===showImportant)return cached.zones;
-    const zones=importantChartZones(chartZoneGroups());state.zoneOverlayCache={payload,edits,price,instrument,showAuto,showManual,showImportant,zones};return zones;
+    if(cached?.payload===payload&&cached?.edits===edits&&cached?.algo===algo&&cached?.price===price&&cached?.instrument===instrument&&cached?.showAuto===showAuto&&cached?.showManual===showManual&&cached?.showImportant===showImportant)return cached.zones;
+    const zones=importantChartZones(chartZoneGroups());state.zoneOverlayCache={payload,edits,algo,price,instrument,showAuto,showManual,showImportant,zones};return zones;
   }
   // Left and right edge of a saved zone in seconds, using the live drag values while an edge is dragged.
   function zoneSpan(z,drag) {
@@ -651,7 +658,7 @@
         const x=Math.max(0,Math.min(right,xStart)),top=Math.max(0,Math.min(displayHigh,displayLow)),bottom=Math.min(h,Math.max(displayHigh,displayLow)),height=Math.max(2,bottom-top),confluent=z.also.length>0,color=manual?(z.color||'#e0b83f'):(colors[z.tf]||'#89909d');
         const opacity=manual ? Math.max(0,Math.min(1,Number(z.opacity??.16))) : confluent ? .18 : .12,stroke=manual?'.98':confluent?'.96':'.88',lineWidth=confluent||manual?2:1.4,role=z.role==='inside'?'IN ZONE':String(z.role||'').toUpperCase(),timeframes=z.timeframes.length?z.timeframes.join('+'):z.tf;
         const plan=z.role==='support'?'wait reclaim + M5 upshift':z.role==='resistance'?'wait reject + M5 downshift':'wait for an edge reaction';
-        const label=manual?(z.group==='important'?'IMPORTANT ZONE':'YOUR ZONE'):`${role} ${timeframes} · ${z.touches} visits · ${plan}`;
+        const label=manual?(z.group==='algo'?`${String(z.side||'').toUpperCase()} ${z.tf}${z.flip?' · FLIP':''}`:z.group==='important'?'IMPORTANT ZONE':'YOUR ZONE'):`${role} ${timeframes} · ${z.touches} visits · ${plan}`;
         parts.push(`<rect x="${x}" y="${top}" width="${Math.max(1,xEnd-x)}" height="${height}" fill="${color}" fill-opacity="${opacity}"/>`);
         const dash=!manual&&z.role==='resistance'?' stroke-dasharray="5 3"':!manual&&z.role==='inside'?' stroke-dasharray="2 3"':'';
         const rightEdge=xEnd<right?` M ${xEnd-.5} ${top} V ${bottom}`:'';

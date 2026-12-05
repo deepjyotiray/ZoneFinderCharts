@@ -10,6 +10,7 @@ Endpoints (all JSON; `Authorization: Bearer <CHARTS_INGEST_TOKEN>` or a login co
   GET  /api/v1/quote?symbol=
   GET  /api/v1/zones?symbol=                      touch-density zones (computed from the stored candles)
   GET  /api/v1/zones/validated?symbol=            support/resistance zones with breakout validation
+  GET  /api/v1/zones/algo?symbol=&tf=             zones from tools/swing_zones.py for that timeframe (recomputed per new candle)
   GET  /api/v1/zones/edits?symbol=                the user's drawn / removed zones
   POST /api/v1/zones/edits?symbol=                {op: add|update|delete|remove|replace|restore_removed|reset, ...}
   GET  /api/v1/positions?symbol=
@@ -56,6 +57,38 @@ def cached(key: tuple, ttl: float, producer) -> bytes:
             for stale in sorted(_cache, key=lambda k: _cache[k][0])[:16]:
                 _cache.pop(stale, None)
     return body
+
+
+# Algo zones: chart timeframe -> the timeframe the finder runs on, and how many days back it reads.
+ALGO_TF = {"M1": "M5", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1", "H4": "H4"}
+ALGO_DAYS = {"M5": 5, "M15": 10, "M30": 20, "H1": 30, "H4": 60}
+FINDER = Path(__file__).resolve().parent.parent / "tools" / "swing_zones.py"
+_algo_locks: dict[tuple, threading.Lock] = {}
+
+
+def algo_zone_payload(symbol: str, tf: str, last_t: int) -> dict:
+    """Run tools/swing_zones.py over the last ALGO_DAYS[tf] days (IST calendar days, the finder's own unit)."""
+    import subprocess
+    import sys
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    if symbol.upper() != "XAUUSD":   # the finder reads XAUUSD candles only
+        return {"symbol": symbol, "tf": tf, "zones": []}
+    with _cache_lock:
+        lock = _algo_locks.setdefault((symbol, tf), threading.Lock())
+    with lock:
+        end = (datetime.fromtimestamp(last_t, timezone.utc) + timedelta(hours=5, minutes=30)).date()
+        start = end - timedelta(days=ALGO_DAYS[tf] - 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "zones.json"
+            run = subprocess.run([sys.executable, str(FINDER), start.isoformat(), tf, str(out), end.isoformat()],
+                                 cwd=str(FINDER.parent.parent), capture_output=True, text=True, timeout=180)
+            if run.returncode != 0 or not out.exists():
+                raise ApiError(500, f"zone finder failed: {(run.stderr or run.stdout).strip()[-300:]}")
+            found = json.loads(out.read_text(encoding="utf-8"))
+    zones = [{"low": z["low"], "high": z["high"], "side": z["side"], "start": z["start"], "end": z["end"],
+              "touches": z.get("touches", 0), "flip": "flip" in z.get("kinds", [])} for z in found.get("zones", [])]
+    return {"symbol": symbol, "tf": tf, "from": start.isoformat(), "to": end.isoformat(), "zones": zones}
 
 
 def make_session(secret: str, ttl: int = SESSION_SECONDS) -> str:
@@ -228,7 +261,7 @@ class Handler(SimpleHTTPRequestHandler):
         return {
             ("POST", "/login"): self.login, ("POST", "/logout"): self.logout, ("GET", "/session"): self.session,
             ("GET", "/symbols"): self.symbols, ("GET", "/chart"): self.chart, ("GET", "/quote"): self.quote,
-            ("GET", "/zones"): self.zones, ("GET", "/zones/validated"): self.validated_zones,
+            ("GET", "/zones"): self.zones, ("GET", "/zones/validated"): self.validated_zones, ("GET", "/zones/algo"): self.algo_zones,
             ("GET", "/zones/edits"): self.zone_edits_get, ("POST", "/zones/edits"): self.zone_edits_post,
             ("GET", "/positions"): self.positions_get,
             ("PUT", "/candles"): self.put_candles, ("PUT", "/quote"): self.put_quote, ("PUT", "/positions"): self.put_positions,
@@ -313,6 +346,20 @@ class Handler(SimpleHTTPRequestHandler):
         self._require_read()
         symbol = self._symbol(query)
         self._send(200, cached(("validated", symbol), 60, lambda: analysis.zones_payload(self.store, symbol)))
+
+    def algo_zones(self, query):
+        """Zones made by the swing-zone finder (tools/swing_zones.py) for the chart's timeframe, recomputed when a new
+        candle of that timeframe closes. The user wants every zone on the chart to come from this code."""
+        self._require_read()
+        symbol = self._symbol(query)
+        tf = (query.get("tf") or ["M15"])[0].upper()
+        check_timeframe(tf)
+        use_tf = ALGO_TF.get(tf, "H4")
+        last = self.store.bars(symbol, use_tf, 1)
+        if not last:
+            raise ApiError(404, f"no {use_tf} candles stored for {symbol}")
+        key = ("algo", symbol, use_tf, int(last[0]["t"]))
+        self._send(200, cached(key, 3600, lambda: algo_zone_payload(symbol, use_tf, int(last[0]["t"]))))
 
     def zone_edits_get(self, query):
         self._require_read()

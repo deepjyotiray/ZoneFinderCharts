@@ -63,7 +63,7 @@ def cached(key: tuple, ttl: float, producer) -> bytes:
 ALGO_TF = {"M1": "M5", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1", "H4": "H4"}
 ALGO_DAYS = {"M5": 5, "M15": 10, "M30": 20, "H1": 30, "H4": 60}
 ALGO_DATES = ("2026-11-25", "2026-11-25")   # the user, 6 Dec: only 25 Nov resistance zones; None = last ALGO_DAYS
-ALGO_SESSION = []   # whole day (the user draws zones outside London+NY too, 26 Nov); ["--lnny"] = London+NY only
+ALGO_SESSION = ["--lnny"]   # the user, 6 Dec: London + New York session only; [] = whole day
 ALGO_SIDES = {"resistance"}   # the user, 6 Dec: "only make resistance" - add "support" to bring support zones back
 FINDER = Path(__file__).resolve().parent.parent / "tools" / "swing_zones.py"
 _algo_locks: dict[tuple, threading.Lock] = {}

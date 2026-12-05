@@ -45,7 +45,8 @@ if NY:   # the session's own window; swings before it still count as a zone's fi
 MAX_W, MIN_W, MIN_AWAY, WEAK_SEP, RANGE_MAX = (MAX_W * SCALE, MIN_W * SCALE, MIN_AWAY * SCALE,
                                                WEAK_SEP * SCALE, RANGE_MAX * SCALE)
 CHOP_SEP, FLIP_GAP = CHOP_SEP * SCALE, FLIP_GAP * SCALE
-BIG_SEP = 8.0 * SCALE       # zones closer than this (points), active together: keep only the bigger (wider) one
+BIG_SEP = (7.5 if TF == "M5" else 8.0) * SCALE       # zones closer than this (points), active together: keep only the bigger (wider) one
+                            # (M5 7.5, not 8: the user kept 3764-3766 on 4 Dec M5, 7.5 points above 3757-3758)
 AHEAD_H = max(AHEAD_H, 24.0)   # read far enough ahead for boxes to run into the next day
 upto = df[df.time < end].reset_index(drop=True)
 atr = float(_atr(upto, 14)[-1])
@@ -278,6 +279,25 @@ while changed:
             break
         if changed:
             break
+# Support shelves and flips sit on the LOWEST band of wicks where price held (the user's 4 Dec M5 edits:
+# shelf 3781-3783 moved down to 3779-3780.5, flip 3754-3758 trimmed to 3756.8-3758.4). Read the candle lows
+# from the zone's first swing to its last touch, down to MAX_W below the box; the zone is the lowest
+# HOLD_W-point band holding >= HOLD_N lows, from its 20th percentile up to its highest low.
+# A lone deeper spike is not a band, so it is left out.
+HOLD_W, HOLD_N = 2.0 * SCALE, 5
+def snap_support(z):
+    L = sorted(l[j] for j in range(max(0, z["i"] - MAIN), z["last"] + 1) if z["low"] - MAX_W <= l[j] <= z["high"])
+    for s0 in L:
+        band = [x for x in L if s0 <= x <= s0 + HOLD_W]
+        if len(band) >= HOLD_N:
+            lo, hi = float(np.percentile(band, 20)), max(band)
+            if hi - lo < MIN_W:
+                mid = (lo + hi) / 2; lo, hi = mid - MIN_W / 2, mid + MIN_W / 2
+            z["low"], z["high"] = round(lo, 2), round(hi, 2)
+            return
+for z in picked:
+    if z["side"] == "support" and z["kinds"][0] in ("shelf", "flip"):
+        snap_support(z)
 # Boxes run on until price closes clearly through the zone (beyond it by MIN_W), at most EXTEND_H after the last touch.
 for z in picked:
     stop = min(n - 1, z["last"] + int(EXTEND_H * 3600 / (tsec[1] - tsec[0])))

@@ -3,7 +3,8 @@
      (not the single longest wick).
   2. The zone counts only if price leaves it and a LATER swing (high or low) touches it again.
   3. The box runs from the first swing to the last swing that touched it.
-Day = IST calendar day. Usage: swing_zones.py YYYY-MM-DD TF OUT.json
+Day = IST calendar day. Usage: swing_zones.py YYYY-MM-DD TF OUT.json [END-DATE] [--ny] [--all] [--zz]
+  --ny   New York session only   --all  keep small/choppy zones too   --zz  print the major turns
 """
 import sys, sqlite3, json
 import numpy as np, pandas as pd
@@ -323,11 +324,60 @@ for z in sorted(picked, key=lambda z: (-(z["high"] - z["low"]), -z["touches"])):
         continue
     kept.append(z)
 picked = kept
+# Big zones only, nothing inside choppy ranges (the user, 5 Dec: "only big zones; no small zones near big
+# ones; no zones in a choppy range"). A big zone holds a MAJOR turn: a zigzag swing that reversed at least
+# ZIG_ATR x ATR. Moves smaller than that (the chop inside a range) make no zigzag swing, so their zones go.
+# Of big zones within SPACE_ATR x ATR of each other and active together, the one with the bigger turn stays.
+ZIG_ATR, SPACE_ATR = 3.0, 2.0
+fmt0 = lambda t: (pd.Timestamp(t) + IST).strftime("%d %H:%M")
+def zigzag(th):
+    piv, kind, ext, k_ext = [], 0, None, 0   # kind +1: tracking a high, -1: tracking a low
+    lo_i = hi_i = 0
+    for j in range(n):
+        if kind >= 0 and h[j] >= h[hi_i]: hi_i = j
+        if kind <= 0 and l[j] <= l[lo_i]: lo_i = j
+        if kind == 0:
+            if h[hi_i] - l[j] >= th and hi_i < j: piv.append((hi_i, h[hi_i], "high")); kind, lo_i = -1, j
+            elif h[j] - l[lo_i] >= th and lo_i < j: piv.append((lo_i, l[lo_i], "low")); kind, hi_i = 1, j
+        elif kind == 1 and h[hi_i] - l[j] >= th:
+            piv.append((hi_i, h[hi_i], "high")); kind, lo_i = -1, j
+        elif kind == -1 and h[j] - l[lo_i] >= th:
+            piv.append((lo_i, l[lo_i], "low")); kind, hi_i = 1, j
+    # size of each turn: the bigger of the legs into and out of it
+    out = []
+    for k, (j, p, t) in enumerate(piv):
+        legs = [abs(p - piv[m][1]) for m in (k - 1, k + 1) if 0 <= m < len(piv)]
+        out.append((j, p, t, max(legs) if legs else th))
+    return out
+zz = zigzag(ZIG_ATR * atr)
+if "--zz" in sys.argv:
+    for j, p, t, size in zz: print(f"  zz {t:4} {p:.2f} turn {size:.0f} IST {fmt0(day.time[j])}")
+tpos = {t.isoformat(): k for k, t in enumerate(day.time)}
+for z in picked:
+    # any major turn at the zone's price (within MAX_W: the turn is the extreme wick, the zone the average one)
+    # up to the box's end counts: an old major low that later holds as resistance is a big level too
+    b = tpos.get(z["end"], n - 1)
+    turns = [size for j, p, t, size in zz if j <= b and z["low"] - MAX_W <= p <= z["high"] + MAX_W]
+    z["react"] = max(turns) if turns else 0.0
+big = []
+for z in ([] if "--all" in sys.argv else sorted(picked, key=lambda z: (-z["react"], -z["touches"]))):
+    why = None
+    if z["react"] <= 0:
+        why = "no major turn"
+    else:
+        near = [k for k in big if _boxes_meet(z, k) and _gap(z, k) < SPACE_ATR * atr]
+        if near:
+            why = f"near bigger {near[0]['low']:.2f}-{near[0]['high']:.2f}"
+    if why:
+        print(f"  (not big {z['low']:.2f}-{z['high']:.2f}: {why})")
+        continue
+    big.append(z)
+picked = picked if "--all" in sys.argv else big   # --all: every zone, as before 5 Dec
 picked.sort(key=lambda z: -z["low"])
 if NY:   # boxes are drawn from the session open, not from an earlier first swing
     for z in picked:
         z["start"] = max(pd.Timestamp(z["start"]), start).isoformat()
 fmt =lambda s: (pd.Timestamp(s) + IST).strftime("%d %H:%M")
 for z in picked:
-    print(f'{z["low"]:.2f}-{z["high"]:.2f} w {z["high"]-z["low"]:.2f} {z["side"]:10} touches {z["touches"]} {z["kinds"]}  IST {fmt(z["start"])} -> {fmt(z["end"])}')
+    print(f'{z["low"]:.2f}-{z["high"]:.2f} w {z["high"]-z["low"]:.2f} {z["side"]:10} touches {z["touches"]} {z["kinds"]} turn {z["react"]:.0f}  IST {fmt(z["start"])} -> {fmt(z["end"])}')
 json.dump({"atr": atr, "zones": picked}, open(OUT, "w"), indent=1)

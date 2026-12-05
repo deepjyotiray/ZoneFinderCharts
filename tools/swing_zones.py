@@ -46,7 +46,10 @@ start = pd.Timestamp(DATE, tz="UTC") - IST; end = pd.Timestamp(END_DATE, tz="UTC
 if NY:   # the session's own window; swings before it still count as a zone's first swing (LOOKBACK_H)
     start = pd.Timestamp(DATE + " 08:00", tz=SESSION).tz_convert("UTC")
     end = pd.Timestamp(END_DATE + " 17:00", tz=SESSION).tz_convert("UTC")
-MAX_W, MIN_W, MIN_AWAY, WEAK_SEP, RANGE_MAX = (MAX_W * SCALE, MIN_W * SCALE, MIN_AWAY * SCALE,
+# widest box per timeframe, from the user's boxes: M5/M15 up to ~3.6, H1 ~5.7, H4 ~6.7 (5 Dec H4 edits: 4190-4203
+# trimmed to 4196.6-4203.25, new boxes 5.5-6.6 wide) - wider timeframes, but not in proportion to the candles
+WSCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.2, "H1": 1.6, "H4": 1.85}.get(TF, 1.0)
+MAX_W, MIN_W, MIN_AWAY, WEAK_SEP, RANGE_MAX = (MAX_W * WSCALE, MIN_W * SCALE, MIN_AWAY * SCALE,
                                                WEAK_SEP * SCALE, RANGE_MAX * SCALE)
 CHOP_SEP, FLIP_GAP = CHOP_SEP * SCALE, FLIP_GAP * SCALE
 BIG_SEP = (7.5 if TF == "M5" else 8.0) * SCALE       # zones closer than this (points), active together: keep only the bigger (wider) one
@@ -337,6 +340,10 @@ def meet(z):
                 best = (sc, f if up else s2, s2 if up else f)
     return best
 for z in picked:
+    # a level 3+ later swings hit from the same side is not moved (the H4 4196.6-4203.25 resistance, 3 highs, was
+    # dragged 10 points down onto a 2-highs/1-low flip)
+    if z["touches"] >= 3 and len(set(z["kinds"]) & {"high", "low"}) == 1 and set(z["kinds"]) <= {"high", "low"}:
+        continue
     m = meet(z)
     if not m:
         continue
@@ -397,6 +404,35 @@ for sc, L, (_, R, S, side) in sorted(cands, key=lambda c: c[0], reverse=True):
     picked.append({"low": round(lo, 2), "high": round(hi, 2), "side": side, "i": i0, "last": last,
                    "touches": len(R) + len(S), "kinds": ["flip", "clean"], "start": day.time[max(0, i0 - 1)].isoformat(),
                    "end": day.time[min(n - 1, last + END_BARS)].isoformat()})
+# Zone edges from the wicks (the user's 5 Dec H4 edits). For a resistance: the outer edge (top) is the AVERAGE of
+# the biggest wicks into it (its 3 highest highs: 4207.5, 4202.0, 4200.4 -> 4203.25), the inner edge is where that
+# wick cluster starts (its lowest high), joined to the candle bodies if they sit just below it. Support mirrors this.
+# The box is no taller than MAX_W, trimmed from the inner side.
+def wick_edges(z):
+    a, b = max(0, z["i"] - MAIN), min(n - 1, z["last"])
+    if z["side"] == "resistance":
+        ks = [j for j in range(a, b + 1) if z["low"] - MAX_W <= h[j] <= z["high"] + MAX_W and bh[j] <= z["high"] + tol]
+        if len(ks) < 2: return
+        tips = sorted((h[j] for j in ks), reverse=True)
+        out = float(np.mean(tips[:3])); inner = float(min(t for t in tips if t >= out - 1.25 * MAX_W))
+        body = max((bh[j] for j in ks if bh[j] <= inner), default=None)
+        if body is not None and inner - body <= MAX_W / 4: inner = body
+        lo, hi = inner, out
+        if hi - lo > MAX_W: lo = hi - MAX_W
+    else:
+        ks = [j for j in range(a, b + 1) if z["low"] - MAX_W <= l[j] <= z["high"] + MAX_W and bl[j] >= z["low"] - tol]
+        if len(ks) < 2: return
+        tips = sorted(l[j] for j in ks)
+        out = float(np.mean(tips[:3])); inner = float(max(t for t in tips if t <= out + 1.25 * MAX_W))
+        body = min((bl[j] for j in ks if bl[j] >= inner), default=None)
+        if body is not None and body - inner <= MAX_W / 4: inner = body
+        lo, hi = out, inner
+        if hi - lo > MAX_W: hi = lo + MAX_W
+    if hi - lo < MIN_W:
+        mid = (lo + hi) / 2; lo, hi = mid - MIN_W / 2, mid + MIN_W / 2
+    if hi < z["low"] - MAX_W / 2 or lo > z["high"] + MAX_W / 2:   # the wicks lead to another level: keep this one
+        return
+    z["low"], z["high"] = round(lo, 2), round(hi, 2)
 # Box ends (the user's 12-16 Nov M15 edits: 3871-3873 run on from 14 Nov 01:00 to the Monday retests, 16 Nov 13:15):
 # a box keeps running while price keeps coming back into it - each return within GAP_H of trading time of the
 # previous one, at most EXT_H of trading time - and ends END_H after the last return. Read from all candles
@@ -492,6 +528,11 @@ for z in ([] if "--all" in sys.argv else sorted(picked, key=lambda z: ("clean" n
         continue
     big.append(z)
 picked = picked if "--all" in sys.argv else big   # --all: every zone, as before 5 Dec
+# wick edges last, after the big-zone filter has judged the zones where the swings put them
+for z in picked:
+    wick_edges(z)   # flips too, on the side they hold now (the 4196.6-4203.25 flip -> 4196.65-4203.31)
+    if z["high"] - z["low"] > MAX_W:
+        mid = (z["low"] + z["high"]) / 2; z["low"], z["high"] = round(mid - MAX_W / 2, 2), round(mid + MAX_W / 2, 2)
 picked.sort(key=lambda z: -z["low"])
 # Box starts (the user's 13 Nov / 25 Nov edits: 3904.8 back to 03:15, 3535.2 back to 02:45, before the session):
 # the box starts at the EARLIEST swing high/low (TOUCH candles each side) at the zone's price within BACK_H before it.

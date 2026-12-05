@@ -26,7 +26,8 @@ def main():
         call({"op": "reset"})
     have = call()["zones"]
     added = 0
-    for z in json.load(open(path))["zones"]:
+    # strongest first, and each zone added counts as "on the chart" for the ones after it (no near-duplicates)
+    for z in sorted(json.load(open(path))["zones"], key=lambda z: -z.get("touches", 0)):
         if any(z["low"] <= k["high"] + NEAR and z["high"] >= k["low"] - NEAR and z["start"] <= (k.get("end_time") or "9")
                and z["end"] >= (k.get("start_time") or "") for k in have):
             print(f"skip {z['low']}-{z['high']}: an existing zone already covers it")
@@ -35,6 +36,7 @@ def main():
                     "start_time": z["start"], "end_time": z["end"]})["zones"][-1]
         call({"op": "update", "id": new["id"], "color": "#b71c1c" if z["side"] == "resistance" else "#00695c",
               "opacity": 0.28})
+        have.append(new)
         added += 1
     print(f"added {added}; total zones on the chart: {len(call()['zones'])}")
 

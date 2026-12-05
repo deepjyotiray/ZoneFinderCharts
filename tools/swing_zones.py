@@ -61,6 +61,10 @@ day = full[full.time >= start - pd.Timedelta(hours=LOOKBACK_H)].reset_index(drop
 n = len(day)
 day0 = int((day.time < start).sum())   # index of the first bar of the requested day
 dayN = int((day.time < end).sum())     # first bar after the requested day
+if dayN <= day0:   # weekend / holiday: no candles in the requested window
+    print(f"{DATE} {TF}: no candles in this window (market closed)")
+    json.dump({"atr": 0, "zones": []}, open(OUT, "w"), indent=1)
+    sys.exit(0)
 h, l, o, cl = (day[k].to_numpy(float) for k in ("high", "low", "open", "close"))
 bl, bh = np.minimum(o, cl), np.maximum(o, cl)
 print(f"{DATE} {str(SNAME) + ' session (IST ' + (start + IST).strftime('%H:%M') + '-' + (end + IST).strftime('%H:%M') + ')' if NY else 'IST'} {TF}: {n} bars, ATR {atr:.2f}, range {l.min():.2f}-{h.max():.2f}")

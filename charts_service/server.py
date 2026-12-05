@@ -62,7 +62,7 @@ def cached(key: tuple, ttl: float, producer) -> bytes:
 # Algo zones: chart timeframe -> the timeframe the finder runs on, and how many days back it reads.
 ALGO_TF = {"M1": "M5", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1", "H4": "H4"}
 ALGO_DAYS = {"M5": 5, "M15": 10, "M30": 20, "H1": 30, "H4": 60}
-ALGO_DATES = ("2026-12-02", "2026-12-02")   # the user, 6 Dec: "resistance zones only on 2 Dec"; None = last ALGO_DAYS
+ALGO_DATES = ("2026-12-01", "2026-12-02")   # the user, 6 Dec: resistance zones of 1 and 2 Dec; None = last ALGO_DAYS
 ALGO_SIDES = {"resistance"}   # the user, 6 Dec: "only make resistance" - add "support" to bring support zones back
 FINDER = Path(__file__).resolve().parent.parent / "tools" / "swing_zones.py"
 _algo_locks: dict[tuple, threading.Lock] = {}

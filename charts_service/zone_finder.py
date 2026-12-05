@@ -87,6 +87,39 @@ def _spike(h, l, o, c, atr, cfg, low_side: bool):
     top = min(float(max(h[i] for i in base)), low + cfg.spike_max_atr * atr)
     lo, hi = (float(low), top) if low_side else (-top, float(-low))
     return lo, hi, j
+
+
+def _rejection_band(bars, side: str, h, l, body_low, body_high, atr: float, max_width: float,
+                    wick_pct: float = 20.0, min_width_atr: float = 0.1) -> tuple[float, float] | None:
+    """Average rejection area of the candles that wicked into a swing, the way the user boxes it by hand:
+    the outer edge is where most wicks reach (the 20th percentile of the lows for support, so one stray
+    spike does not stretch the box), the inner edge is where the candle bodies stop (lowest body bottom
+    still above that edge). Mirrored for resistance. Returns (low, high) or None when there are no bars."""
+    idx = np.asarray(sorted(set(int(i) for i in bars)), int)
+    if not len(idx):
+        return None
+    min_w = min_width_atr * atr
+    if side == "support":
+        outer = float(np.percentile(l[idx], wick_pct))
+        bodies = body_low[idx][body_low[idx] > outer + min_w]
+        inner = float(bodies.min()) if len(bodies) else outer + min_w
+        return outer, min(inner, outer + max_width)
+    outer = float(np.percentile(h[idx], 100.0 - wick_pct))
+    bodies = body_high[idx][body_high[idx] < outer - min_w]
+    inner = float(bodies.max()) if len(bodies) else outer - min_w
+    return max(inner, outer - max_width), outer
+
+
+def _wick_bars(episodes, side: str, h, l, reach: float, p: int) -> list[int]:
+    """Bars around each touch whose wick reaches the rejection area: the pivot and its neighbours."""
+    n, out = len(l), []
+    for ep in episodes:
+        for i in range(max(0, ep[0] - p), min(n, ep[-1] + p + 1)):
+            if (l[i] <= reach) if side == "support" else (h[i] >= reach):
+                out.append(i)
+    return out
+
+
 def count_touches(frame: pd.DataFrame, low: float, high: float, lookback: int = 576, pivot_n: int = 2,
                   merge_gap: int = 2) -> tuple[int, str | None]:
     """Touches of a given band, counted the way find_zones counts them: turning points inside it, consecutive bars once.
@@ -112,6 +145,8 @@ def find_zones(frame: pd.DataFrame, cfg: FinderConfig | None = None) -> list[dic
     if len(f) < 20 or not np.isfinite(atr) or atr <= 0:
         return []
     h, l, c = (f[k].to_numpy(float) for k in ("high", "low", "close"))
+    o = f["open"].to_numpy(float)
+    body_low, body_high = np.minimum(o, c), np.maximum(o, c)
     times = pd.to_datetime(f.time, utc=True)
     n = len(f)
     span = float(h.max() - l.min()) or atr
@@ -187,8 +222,11 @@ def find_zones(frame: pd.DataFrame, cfg: FinderConfig | None = None) -> list[dic
             continue
         pts = side_levels[mask]
         pivot_lo, pivot_hi = float(pts.min()), float(pts.max())
-        zlo = pivot_lo - pad if side == "resistance" else pivot_lo
-        zhi = pivot_hi if side == "resistance" else pivot_hi + pad
+        # Box the average rejection area: from where most wicks reach to where the bodies stop,
+        # rather than anchoring on the single most extreme wick.
+        reach = pivot_hi if side == "support" else pivot_lo
+        wicks = _wick_bars(_episodes(mask, cfg.merge_gap), side, h, l, reach, p)
+        zlo, zhi = _rejection_band(wicks, side, h, l, body_low, body_high, atr, cfg.max_zone_width)
         if any(zlo <= z["high"] + sep and zhi >= z["low"] - sep for z in picked):
             continue
         mask = side_pivots & (side_levels >= pivot_lo) & (side_levels <= pivot_hi)
@@ -213,8 +251,6 @@ def find_zones(frame: pd.DataFrame, cfg: FinderConfig | None = None) -> list[dic
     # one confirmed visit. Keep these separate from repeated-touch zones so the chart
     # can show major supply/demand origins without pretending they are liquidity pools.
     origins = []
-    o = f["open"].to_numpy(float)
-    body_low, body_high = np.minimum(o, c), np.maximum(o, c)
     for side, pivots, levels in (("resistance", hp, h), ("support", lp, l)):
         # Search compact bases before departures as well as exact swing pivots. This
         # catches a chartist's origin box when the base's final candle is not itself
@@ -224,13 +260,12 @@ def find_zones(frame: pd.DataFrame, cfg: FinderConfig | None = None) -> list[dic
             a, b = int(j) + 1, min(n, int(j) + 1 + cfg.react_bars)
             if a >= b:
                 continue
-            # Define the origin as the compact base around the swing, not a thin strip
-            # around its wick: supply uses base bodies up to the high wicks; demand uses
-            # low wicks up to the base bodies. The following impulse validates the box.
-            base = slice(max(0, int(j) - base_bars + 1), int(j) + 1)
-            zlo, zhi = ((float(body_low[base].min()), float(h[base].max())) if side == "resistance"
-                        else (float(l[base].min()), float(body_high[base].max())))
+            # Define the origin as the average rejection area of the base candles: from
+            # where most of their wicks reach to where their bodies stop. The following
+            # impulse validates the box.
             max_width = min(cfg.origin_max_width_atr * atr, cfg.max_zone_width)
+            zlo, zhi = _rejection_band(range(max(0, int(j) - base_bars + 1), int(j) + 1), side,
+                                       h, l, body_low, body_high, atr, max_width)
             if zhi - zlo > max_width:
                 if side == "resistance":
                     zlo = zhi - max_width

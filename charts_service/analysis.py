@@ -14,14 +14,15 @@ from .store import Store, iso
 from .zone_finder import FinderConfig, find_zones
 from .zones import ZoneConfig, compute_zones, zone_report
 
-FINDER_BARS = {"D1": 400, "H4": 600, "H1": 700, "M15": 700, "M5": 800}
+FINDER_BARS = {"D1": 400, "H4": 600, "H1": 700, "M15": 6000, "M5": 800}
 FINDER_PRICE_RADIUS = 500.0  # price units on either side of the live quote, scaled for high-priced symbols
 # per timeframe: band widths (x ATR); M5 also boxes the session's extreme low and high
 FINDER_PROFILE = {
     "D1": {"lookback": 400, "widths": (0.1, 0.2, 0.3, 0.4), "touches": 2, "pad": 0.25, "max_width": 22.0, "origins": 6, "origin_react": 0.7, "origin_width": 0.25},
     "H4": {"lookback": 600, "widths": (0.1, 0.2, 0.3, 0.4), "touches": 2, "pad": 0.22, "max_width": 18.0, "origins": 6, "origin_react": 1.2, "origin_width": 0.35},
     "H1": {"lookback": 700, "widths": (0.1, 0.2, 0.3, 0.4), "touches": 2, "pad": 0.20, "max_width": 14.0, "origins": 4, "origin_react": 1.5, "origin_width": 0.45},
-    "M15": {"lookback": 700, "widths": (0.25, 0.4, 0.6, 0.8), "touches": 2, "pivot": 1, "pad": 0.16, "max_width": 12.0, "origins": 2, "origin_react": 1.8, "origin_width": 0.55, "keep_touches": 3, "keep_score": 0.8, "keep": 8},
+    # M15 scans every bar since `since` (UTC date), so it boxes all swings from that date on, not just the last week.
+    "M15": {"lookback": 6000, "since": "2026-11-01", "widths": (0.25, 0.4, 0.6, 0.8), "touches": 2, "pivot": 1, "pad": 0.16, "max_width": 12.0, "origins": 6, "origin_react": 1.8, "origin_width": 0.55, "keep_touches": 3, "keep_score": 0.8, "keep": 24},
     "M5": {"lookback": 800, "widths": (0.2, 0.3, 0.4, 0.5), "touches": 2, "pivot": 2, "pad": 0.14, "max_width": 10.0, "origins": 2, "origin_react": 1.8, "origin_width": 0.55, "keep_touches": 3, "keep_score": 1.2, "keep": 6},
 }
 VALIDATED_BARS = {"H1": 2500, "H4": 1200}
@@ -97,7 +98,10 @@ def finder_payload(store: Store, symbol: str, session_offset_hours: float = 2.0)
     out: dict[str, Any] = {}
     for tf, df in frames.items():
         prof = FINDER_PROFILE[tf]
-        cfg = FinderConfig(lookback=prof["lookback"], spike_window=day_bars, widths_atr=prof["widths"], min_touches=prof["touches"],
+        lookback = prof["lookback"]
+        if prof.get("since"):
+            lookback = max(20, int((df.time >= pd.Timestamp(prof["since"], tz="UTC")).sum()))
+        cfg = FinderConfig(lookback=lookback, spike_window=day_bars, widths_atr=prof["widths"], min_touches=prof["touches"],
                            pivot_n=prof.get("pivot", 2), zone_pad_atr=prof["pad"], max_zone_width=prof["max_width"] * scale,
                            origin_max=prof["origins"], origin_react_atr=prof["origin_react"],
                            origin_max_width_atr=prof["origin_width"], sep_atr=0.1, max_zones=64, near_atr=1000.0, spikes=tf == "M5")

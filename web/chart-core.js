@@ -14,7 +14,7 @@
     ['Williams %R', 'pane'], ['Rate of Change', 'pane'], ['Momentum', 'pane'], ['On-Balance Volume', 'pane'], ['ADX', 'pane']
   ];
   const state = { tf: 'M5', type: 'Candles', chart: null, candle: null, raw: [], normalized: [], panes: [], studies: [], drawings: [], pending: null,
-    tool: 'cursor', magnet: false, locked: false, hidden: false, keepDrawing: false, selectedDrawing: null, selectedDrawingAnchor:null, selectedZoneId:null, selectedZoneAnchor:null, zoneDrag:null, dragDrawing: null, drawGesture:null, drawCursor:null, pathPreview:null, textEditor:null, showZones: true, showObFvg: true, showLiquidity: false, showLevels: false, showEvents: true, showTradeMarkers:false, showOpenTrades:false,
+    tool: 'cursor', magnet: false, locked: false, hidden: false, keepDrawing: false, selectedDrawing: null, selectedDrawingAnchor:null, selectedZoneId:null, selectedZoneAnchor:null, zoneDrag:null, dragDrawing: null, drawGesture:null, drawCursor:null, pathPreview:null, textEditor:null, showZones: true, showManualZones: true, showImportantZones: true, showObFvg: true, showLiquidity: false, showLevels: false, showEvents: true, showTradeMarkers:false, showOpenTrades:false,
     structureCache: {}, zoneOverlayCache:null, obFvgOverlayCache:null, overlayFrame:0, drawingFrame:0, dataKey: '', lastUpdate: '', quoteLine: null, volume: null, resize: null, redoStack: [], sidePanel:null, alerts:[], tradeTab:'open', tradeQuery:'' };
   const timeFrom = s => Math.floor(Date.parse(s) / 1000);
   const istTime = t => new Date(Number(t) * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -34,13 +34,15 @@
       state.magnet = saved.magnet===true?1:Math.max(0,Math.min(2,Number(saved.magnet)||0)); state.keepDrawing = !!saved.keepDrawing;
       state.alerts=Array.isArray(saved.alerts)?saved.alerts:[];
       if(saved.zoneDisplayVersion===1&&typeof saved.showZones==='boolean')state.showZones=saved.showZones;
+      if(typeof saved.showManualZones==='boolean')state.showManualZones=saved.showManualZones;
+      if(typeof saved.showImportantZones==='boolean')state.showImportantZones=saved.showImportantZones;
       [['showObFvg','showObFvg'],['showLiquidity','showLiquidity'],['showLiquidity','showLiquidity']].forEach(([key,field])=>{if(typeof saved[key]==='boolean')state[field]=saved[key];});
       if(typeof saved.showTradeMarkers==='boolean')state.showTradeMarkers=saved.showTradeMarkers;
       if(typeof saved.showOpenTrades==='boolean')state.showOpenTrades=saved.showOpenTrades;
     } catch (_) { /* local chart preferences are optional */ }
   }
   function savePrefs() {
-    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:1,showZones:state.showZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
+    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:1,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
     catch (_) { /* browser storage may be disabled */ }
   }
   const layoutKey=()=>`tv-layouts:${window.tvInstrument||'CHART'}`;
@@ -58,7 +60,7 @@
     if(!name){input?.focus();input?.setCustomValidity('Enter a name for this layout.');input?.reportValidity();return;}
     input.setCustomValidity('');
     const layouts=readLayouts(),existing=layouts.findIndex(x=>x.name.toLowerCase()===name.toLowerCase());
-    const snapshot={tf:state.tf,type:state.type,studies:state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})),drawings:cloneDrawings(),magnet:state.magnet,keepDrawing:state.keepDrawing,locked:state.locked,hidden:state.hidden,scaleMode:$('#tv-scale-mode').value,gridVisible:$('#tv-grid-visible').checked,crosshairVisible:$('#tv-crosshair-visible').checked,showZones:state.showZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades};
+    const snapshot={tf:state.tf,type:state.type,studies:state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})),drawings:cloneDrawings(),magnet:state.magnet,keepDrawing:state.keepDrawing,locked:state.locked,hidden:state.hidden,scaleMode:$('#tv-scale-mode').value,gridVisible:$('#tv-grid-visible').checked,crosshairVisible:$('#tv-crosshair-visible').checked,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades};
     const entry={name,state:snapshot,updatedAt:Date.now()};if(existing>=0)layouts[existing]=entry;else layouts.push(entry);
     try{localStorage.setItem(layoutKey(),JSON.stringify(layouts));paintLayoutOptions();$('#tv-layout-list').value=String(existing>=0?existing:layouts.length-1);input.value='';}
     catch(_){window.alert('Could not save this layout in browser storage.');}
@@ -69,10 +71,10 @@
     state.tf=TF_MIN[saved.tf]?saved.tf:state.tf;state.type=TYPES.includes(saved.type)?saved.type:state.type;
     state.studies=Array.isArray(saved.studies)?saved.studies.filter(x=>STUDIES.some(s=>s[0]===x.name)).map(x=>({...x,series:[]})):[];
     state.drawings=Array.isArray(saved.drawings)?saved.drawings:[];state.magnet=Math.max(0,Math.min(2,Number(saved.magnet)||0));state.keepDrawing=!!saved.keepDrawing;state.locked=!!saved.locked;state.hidden=!!saved.hidden;
-    for(const key of ['showZones','showObFvg','showLiquidity','showTradeMarkers','showOpenTrades'])if(typeof saved[key]==='boolean')state[key]=saved[key];
+    for(const key of ['showZones','showManualZones','showImportantZones','showObFvg','showLiquidity','showTradeMarkers','showOpenTrades'])if(typeof saved[key]==='boolean')state[key]=saved[key];
     chartView.tf=state.tf;chartView.hours=24;state.pending=null;
     $$('[data-tv-tf]').forEach(b=>b.classList.toggle('active',b.dataset.tvTf===state.tf));
-    [['tv-show-zones','showZones'],['tv-show-obfvg','showObFvg'],['tv-show-liquidity','showLiquidity'],['tv-show-trade-markers','showTradeMarkers'],['tv-show-open-trades','showOpenTrades']].forEach(([id,key])=>{const el=$(`#${id}`);if(el)el.checked=state[key];});
+    [['tv-show-zones','showZones'],['tv-show-manual-zones','showManualZones'],['tv-show-important-zones','showImportantZones'],['tv-show-obfvg','showObFvg'],['tv-show-liquidity','showLiquidity'],['tv-show-trade-markers','showTradeMarkers'],['tv-show-open-trades','showOpenTrades']].forEach(([id,key])=>{const el=$(`#${id}`);if(el)el.checked=state[key];});
     $('#tv-hide-drawings').classList.toggle('active',state.hidden);$('#tv-lock-drawings').classList.toggle('active',state.locked);$('#tv-keep-drawing').classList.toggle('active',state.keepDrawing);
     if(saved.scaleMode!=null){$('#tv-scale-mode').value=String(saved.scaleMode);state.chart.priceScale('right').applyOptions({mode:Number(saved.scaleMode)});}
     const theme=themeOptions();$('#tv-grid-visible').checked=saved.gridVisible!==false;state.chart.applyOptions({grid:{vertLines:{color:saved.gridVisible===false?'rgba(0,0,0,0)':theme.grid},horzLines:{color:saved.gridVisible===false?'rgba(0,0,0,0)':theme.grid}},crosshair:{mode:saved.crosshairVisible===false?LightweightCharts.CrosshairMode.Hidden:LightweightCharts.CrosshairMode.Normal}});$('#tv-crosshair-visible').checked=saved.crosshairVisible!==false;
@@ -165,19 +167,24 @@
   function structureZonesForScale() {
     return cachedImportantChartZones();
   }
+  // A saved zone is drawn when it is not hidden and its overlay is on:
+  // group "important" -> Important zones, otherwise -> My zones.
+  function zoneShown(z) {
+    return !!z&&!z.hidden&&(z.group==='important'?state.showImportantZones:state.showManualZones);
+  }
   function chartZoneGroups() {
     const payload=window.tvFinderPayload||{},edits=window.tvZoneEdits||{zones:[],removed:[]},removed=edits.removed||[];
     const share=(a,b)=>Math.max(0,Math.min(Number(a.high),Number(b.high))-Math.max(Number(a.low),Number(b.low)))/Math.max(Number(a.high)-Number(a.low),Number(b.high)-Number(b.low),1e-9);
     const sources=[],counted=Object.fromEntries((payload.manual||[]).map(z=>[z.id,z]));
-    (edits.zones||[]).filter(z=>!z.hidden).forEach(z=>sources.push({...z,...(counted[z.id]?{touches:counted[z.id].touches,first_touch:counted[z.id].first_touch}:{}),first_touch:z.start_time||counted[z.id]?.first_touch,kind:'manual',tf:'yours'}));
-    for(const tf of ['D1','H4','H1','M15','M5'])for(const z of payload.timeframes?.[tf]?.zones||[])if(!removed.some(x=>share(z,x)>=.5))sources.push({...z,tf});
+    (edits.zones||[]).filter(zoneShown).forEach(z=>sources.push({...z,...(counted[z.id]?{touches:counted[z.id].touches,first_touch:counted[z.id].first_touch}:{}),first_touch:z.start_time||counted[z.id]?.first_touch,kind:'manual',tf:'yours'}));
+    if(state.showZones)for(const tf of ['D1','H4','H1','M15','M5'])for(const z of payload.timeframes?.[tf]?.zones||[])if(!removed.some(x=>share(z,x)>=.5))sources.push({...z,tf});
     const rank={D1:0,H4:1,H1:2,M15:3,M5:4,yours:-1},groups=[];
     const related=(a,b)=>{const overlap=Math.min(a.high,b.high)-Math.max(a.low,b.low),narrow=Math.max(.25,Math.min(a.high-a.low,b.high-b.low)),gap=Math.max(0,Math.max(a.low,b.low)-Math.min(a.high,b.high));return overlap/narrow>=.35||gap<=Math.max(.35,narrow*.12);};
     const refresh=g=>{
       const manual=g.members.find(z=>z.kind==='manual'),tfs=[...new Set(g.members.map(z=>z.tf).filter(tf=>tf&&tf!=='yours'))].sort((a,b)=>rank[a]-rank[b]),lead=tfs[0],primary=g.members.find(z=>z.tf===lead)||manual||g.members[0];
       if(manual){g.low=Number(manual.low);g.high=Number(manual.high);}else{const lo=Math.max(...g.members.map(z=>Number(z.low))),hi=Math.min(...g.members.map(z=>Number(z.high)));if(lo<=hi){g.low=lo;g.high=hi;}else{g.low=Number(primary.low);g.high=Number(primary.high);}}
       g.tf=manual?'yours':(lead||'');g.also=manual?tfs:tfs.slice(1);g.timeframes=tfs;g.kind=manual?'manual':'combined';
-      g.manualId=manual?.id||null;g.color=manual?.color||'#e0b83f';g.opacity=manual?.opacity??.16;
+      g.manualId=manual?.id||null;g.group=manual?.group||null;g.start_time=manual?.start_time||null;g.end_time=manual?.end_time||null;g.color=manual?.color||'#e0b83f';g.opacity=manual?.opacity??.16;
       g.role=Number(payload.price)>=g.low&&Number(payload.price)<=g.high?'inside':Number(payload.price)>g.high?'support':'resistance';
       g.touches=Number(primary.touches||0);g.score=Math.max(...g.members.map(z=>Number(z.score||0)));g.reactions=Math.max(...g.members.map(z=>Number(z.reactions||0)));
       g.first_touch=manual?.start_time||g.members.map(z=>z.first_touch||z.start_time).filter(Boolean).sort((a,b)=>Date.parse(a)-Date.parse(b))[0]||null;
@@ -206,25 +213,38 @@
     // User-drawn zones are explicit chart annotations. Always include them;
     // the shortlist applies only to the automatically detected structure zones.
     const manual=groups.filter(z=>z.kind==='manual');
-    return [...manual,...selected.filter(z=>z.kind!=='manual')];
+    // M15 zones (scanned since 1 Nov) are all shown too, not just the few nearest price.
+    const m15=groups.filter(z=>z.kind!=='manual'&&z.timeframes.includes('M15')&&!selected.includes(z));
+    return [...manual,...selected.filter(z=>z.kind!=='manual'),...m15];
   }
   function cachedImportantChartZones() {
     const payload=window.tvFinderPayload,edits=window.tvZoneEdits,price=Number(window.tvData?.feed?.bid??payload?.price),instrument=window.tvInstrument;
     const cached=state.zoneOverlayCache;
-    if(cached?.payload===payload&&cached?.edits===edits&&cached?.price===price&&cached?.instrument===instrument)return cached.zones;
-    const zones=importantChartZones(chartZoneGroups());state.zoneOverlayCache={payload,edits,price,instrument,zones};return zones;
+    const showAuto=state.showZones,showManual=state.showManualZones,showImportant=state.showImportantZones;
+    if(cached?.payload===payload&&cached?.edits===edits&&cached?.price===price&&cached?.instrument===instrument&&cached?.showAuto===showAuto&&cached?.showManual===showManual&&cached?.showImportant===showImportant)return cached.zones;
+    const zones=importantChartZones(chartZoneGroups());state.zoneOverlayCache={payload,edits,price,instrument,showAuto,showManual,showImportant,zones};return zones;
+  }
+  // Left and right edge of a saved zone in seconds, using the live drag values while an edge is dragged.
+  function zoneSpan(z,drag) {
+    const live=drag?.moved?drag:null;
+    return {start:Number.isFinite(live?.nextStart)?live.nextStart:timeFrom(z.start_time||''),
+            end:Number.isFinite(live?.nextEnd)?live.nextEnd:timeFrom(z.end_time||'')};
   }
   function manualZoneAt(clientX,clientY) {
-    if(!state.chart||!state.candle||!state.showZones||state.hidden)return null;
+    if(!state.chart||!state.candle||state.hidden)return null;
     const rect=$('#tv-main-chart').getBoundingClientRect(),x=clientX-rect.left,y=clientY-rect.top,right=rect.width-70;
     if(x<0||x>right||y<0||y>rect.height-28)return null;
-    const hits=(window.tvZoneEdits?.zones||[]).filter(z=>!z.hidden).map(z=>({ ...z, manualId:z.id })).map(z=>{
+    const hits=(window.tvZoneEdits?.zones||[]).filter(zoneShown).map(z=>({ ...z, manualId:z.id })).map(z=>{
       const a=state.candle.priceToCoordinate(z.high),b=state.candle.priceToCoordinate(z.low);
       if(a==null||b==null)return null;
       const top=Math.min(a,b),bottom=Math.max(a,b);
       if(y<top-5||y>bottom+5)return null;
+      const span=zoneSpan(z),xs=Number.isFinite(span.start)?(drawingTimeCoordinate(span.start)??0):0;
+      const xe=Number.isFinite(span.end)?(drawingTimeCoordinate(span.end)??right):right;
+      if(x<xs-5||x>xe+5)return null;
       const edge=Math.min(7,Math.max(3,(bottom-top)/3));
-      return {zone:z,part:Math.abs(y-top)<=edge?'top':Math.abs(y-bottom)<=edge?'bottom':'move',distance:y<top?top-y:y>bottom?y-bottom:0};
+      const part=Number.isFinite(span.end)&&Math.abs(x-xe)<=6?'right':Math.abs(x-xs)<=6&&xs>0?'left':Math.abs(y-top)<=edge?'top':Math.abs(y-bottom)<=edge?'bottom':'move';
+      return {zone:z,part,distance:y<top?top-y:y>bottom?y-bottom:0};
     }).filter(Boolean).sort((a,b)=>a.distance-b.distance);
     return hits[0]||null;
   }
@@ -235,12 +255,21 @@
     ev.preventDefault();ev.stopImmediatePropagation();
     state.selectedDrawing=null;state.selectedDrawingAnchor=null;state.selectedZoneId=hit.zone.manualId;
     state.selectedZoneAnchor={x:ev.clientX,y:ev.clientY};
-    if(!hit.zone.locked){state.zoneDrag={id:hit.zone.manualId,part:hit.part,startY:ev.clientY,low:Number(hit.zone.low),high:Number(hit.zone.high),moved:false};$('#tv-main-chart').setPointerCapture?.(ev.pointerId);}
+    if(!hit.zone.locked){const span=zoneSpan(hit.zone);state.zoneDrag={id:hit.zone.manualId,part:hit.part,startX:ev.clientX,startY:ev.clientY,low:Number(hit.zone.low),high:Number(hit.zone.high),start:span.start,end:span.end,moved:false};$('#tv-main-chart').setPointerCapture?.(ev.pointerId);}
     paintObjectTree();drawOverlays();
   }
   function zoneEditPointerMove(ev) {
     const drag=state.zoneDrag,host=$('#tv-main-chart');
-    if(!drag){const hit=state.tool==='cursor'&&manualZoneAt(ev.clientX,ev.clientY);host.style.cursor=hit?(hit.zone.locked?'default':hit.part==='move'?'move':'ns-resize'):'';return;}
+    if(!drag){const hit=state.tool==='cursor'&&manualZoneAt(ev.clientX,ev.clientY);host.style.cursor=hit?(hit.zone.locked?'default':hit.part==='move'?'move':hit.part==='left'||hit.part==='right'?'ew-resize':'ns-resize'):'';return;}
+    if(drag.part==='left'||drag.part==='right'){
+      // Horizontal edge drag: the zone ends (or starts) exactly where the user lets go.
+      if(Math.abs(ev.clientX-drag.startX)>2)drag.moved=true;if(!drag.moved)return;
+      const t=pointFromPointer(ev)?.time;if(!Number.isFinite(t))return;
+      const minSpan=60*(TF_MIN[state.tf]||1);
+      if(drag.part==='right')drag.nextEnd=Math.max(t,(Number.isFinite(drag.start)?drag.start:t)+minSpan);
+      else drag.nextStart=Number.isFinite(drag.end)?Math.min(t,drag.end-minSpan):t;
+      drawOverlays();return;
+    }
     const dy=ev.clientY-drag.startY;if(Math.abs(dy)>2)drag.moved=true;if(!drag.moved)return;
     const rect=host.getBoundingClientRect(),p0=state.candle.coordinateToPrice(drag.startY-rect.top),p1=state.candle.coordinateToPrice(ev.clientY-rect.top);
     if(p0==null||p1==null)return;
@@ -253,7 +282,10 @@
   function zoneEditPointerUp(ev) {
     const drag=state.zoneDrag;if(!drag)return;
     state.zoneDrag=null;$('#tv-main-chart').style.cursor='';
-    if(drag.moved&&Number.isFinite(drag.nextLow)&&Number.isFinite(drag.nextHigh))window.tvSaveZoneEdit?.({op:'update',id:drag.id,low:drag.nextLow,high:drag.nextHigh});
+    const iso=s=>new Date(s*1000).toISOString();
+    if(drag.moved&&Number.isFinite(drag.nextEnd))window.tvSaveZoneEdit?.({op:'update',id:drag.id,end_time:iso(drag.nextEnd)});
+    else if(drag.moved&&Number.isFinite(drag.nextStart))window.tvSaveZoneEdit?.({op:'update',id:drag.id,start_time:iso(drag.nextStart)});
+    else if(drag.moved&&Number.isFinite(drag.nextLow)&&Number.isFinite(drag.nextHigh))window.tvSaveZoneEdit?.({op:'update',id:drag.id,low:drag.nextLow,high:drag.nextHigh});
     else drawOverlays();
   }
   function zoneEditDoubleClick(ev) {
@@ -597,7 +629,7 @@
     const host = $('#tv-main-chart'), svg = $('#tv-market-overlay'); if (!host || !svg || !state.chart || !state.candle) return;
     const w = host.clientWidth, h = host.clientHeight; svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.setAttribute('width', w); svg.setAttribute('height', h);
     const parts = [`<defs><marker id="tv-arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#2962ff"/></marker><clipPath id="tv-market-plot"><rect x="0" y="0" width="${w}" height="${Math.max(0,h-28)}"/></clipPath></defs>`], visible = state.chart.timeScale().getVisibleRange();
-    if (!state.hidden && state.showZones) {
+    if (!state.hidden && (state.showZones || state.showManualZones || state.showImportantZones)) {
       const colors={D1:'#9c5fdc',H4:'#3579dc',H1:'#23a594',M15:'#df8b23',M5:'#cd4c70'},dark=document.documentElement.dataset.theme==='dark',tagBg=dark?'rgba(16,21,28,.92)':'rgba(255,255,255,.92)',right=Math.max(0,w-70),barTimes=state.raw;
       cachedImportantChartZones().forEach(z=>{
         if(!Number.isFinite(z.low)||!Number.isFinite(z.high))return;
@@ -610,17 +642,22 @@
         let xStart=barIndex<0?0:(barTimes[barIndex].time<Number(visible?.from)?0:(state.chart.timeScale().timeToCoordinate(barTimes[barIndex].time)??0));
         // Manual zones may be anchored in the chart's forward space. Map that
         // timestamp directly so it does not get mistaken for an old zone at x=0.
-        if(manual&&Number.isFinite(first))xStart=drawingTimeCoordinate(first)??xStart;
-        if(manual&&xStart>right)return;
+        const span=manual?zoneSpan(z,activeDrag):null;
+        if(manual&&Number.isFinite(span.start))xStart=drawingTimeCoordinate(span.start)??xStart;
+        // A saved zone stops at its end time; only zones without one run to the right edge.
+        let xEnd=right;
+        if(manual&&Number.isFinite(span.end)){const xe=drawingTimeCoordinate(span.end);if(xe!=null)xEnd=Math.min(right,xe);}
+        if(manual&&(xStart>right||xEnd<0||xEnd<=xStart))return;
         const displayHigh=manual?state.candle.priceToCoordinate(zoneHigh):yHigh,displayLow=manual?state.candle.priceToCoordinate(zoneLow):yLow;
         const x=Math.max(0,Math.min(right,xStart)),top=Math.max(0,Math.min(displayHigh,displayLow)),bottom=Math.min(h,Math.max(displayHigh,displayLow)),height=Math.max(2,bottom-top),confluent=z.also.length>0,color=manual?(z.color||'#e0b83f'):(colors[z.tf]||'#89909d');
         const opacity=manual ? Math.max(0,Math.min(1,Number(z.opacity??.16))) : confluent ? .18 : .12,stroke=manual?'.98':confluent?'.96':'.88',lineWidth=confluent||manual?2:1.4,role=z.role==='inside'?'IN ZONE':String(z.role||'').toUpperCase(),timeframes=z.timeframes.length?z.timeframes.join('+'):z.tf;
         const plan=z.role==='support'?'wait reclaim + M5 upshift':z.role==='resistance'?'wait reject + M5 downshift':'wait for an edge reaction';
-        const label=manual?'YOUR ZONE':`${role} ${timeframes} · ${z.touches} visits · ${plan}`;
-        parts.push(`<rect x="${x}" y="${top}" width="${Math.max(1,right-x)}" height="${height}" fill="${color}" fill-opacity="${opacity}"/>`);
+        const label=manual?(z.group==='important'?'IMPORTANT ZONE':'YOUR ZONE'):`${role} ${timeframes} · ${z.touches} visits · ${plan}`;
+        parts.push(`<rect x="${x}" y="${top}" width="${Math.max(1,xEnd-x)}" height="${height}" fill="${color}" fill-opacity="${opacity}"/>`);
         const dash=!manual&&z.role==='resistance'?' stroke-dasharray="5 3"':!manual&&z.role==='inside'?' stroke-dasharray="2 3"':'';
-        parts.push(`<path d="M ${x} ${top+.5} H ${right} M ${x} ${bottom-.5} H ${right} M ${x+.5} ${top} V ${bottom}" fill="none" stroke="${color}" stroke-opacity="${stroke}" stroke-width="${lineWidth}"${dash}/>`);
-        if(height>=12){const labelWidth=Math.min(right-x,Math.min(420,label.length*5.9+12));parts.push(`<rect x="${x+1}" y="${Math.max(0,top-10)}" width="${Math.max(0,labelWidth)}" height="13" fill="${tagBg}"/><text x="${x+5}" y="${Math.max(10,top+1)}" fill="${color}" font-size="10" font-weight="600">${esc(label)}</text>`);}
+        const rightEdge=xEnd<right?` M ${xEnd-.5} ${top} V ${bottom}`:'';
+        parts.push(`<path d="M ${x} ${top+.5} H ${xEnd} M ${x} ${bottom-.5} H ${xEnd} M ${x+.5} ${top} V ${bottom}${rightEdge}" fill="none" stroke="${color}" stroke-opacity="${stroke}" stroke-width="${lineWidth}"${dash}/>`);
+        if(height>=12){const labelWidth=Math.min(xEnd-x,Math.min(420,label.length*5.9+12));parts.push(`<rect x="${x+1}" y="${Math.max(0,top-10)}" width="${Math.max(0,labelWidth)}" height="13" fill="${tagBg}"/><text x="${x+5}" y="${Math.max(10,top+1)}" fill="${color}" font-size="10" font-weight="600">${esc(label)}</text>`);}
       });
     }
     const tx = seconds => {
@@ -763,7 +800,7 @@
   }
   function paintSelectedDrawingPopup() {
     const popup=$('#tv-selected-object-popup'),host=$('#tv-main-chart'),drawing=state.drawings.find(d=>d.id===state.selectedDrawing),zone=(window.tvZoneEdits?.zones||[]).find(z=>z.id===state.selectedZoneId);
-    if(!popup||!host||(!drawing&&!zone)||state.hidden||drawing?.hidden||(!drawing&&(!state.showZones||!zone))){if(popup)popup.hidden=true;return;}
+    if(!popup||!host||(!drawing&&!zone)||state.hidden||drawing?.hidden||(!drawing&&!zoneShown(zone))){if(popup)popup.hidden=true;return;}
     popup.hidden=false;
     const color= drawing?.color || zone?.color || '#e0b83f',isLocked=!!(drawing?.locked||zone?.locked),isHidden=!!(drawing?.hidden||zone?.hidden),shape=drawing&&['rect','ellipse','triangle','dateRange','priceRange'].includes(drawing.tool);
     popup.dataset.objectKind=drawing?'drawing':'zone';
@@ -816,7 +853,7 @@
     popup.querySelector('[data-selected-hide]').addEventListener('click',()=>{const d=selectedDrawing(),z=selectedZone();if(d){pushUndoSnapshot();d.hidden=!d.hidden;savePrefs();paintObjectTree();drawOverlays();}else if(z)persistZone({hidden:!z.hidden});});
     const deleteTarget=()=>{const z=selectedZone();if(z){if(window.confirm(`Delete your zone ${Number(z.low).toFixed(2)}–${Number(z.high).toFixed(2)}?`)){window.tvSaveZoneEdit?.({op:'delete',id:z.id}).then(()=>{state.selectedZoneId=null;state.selectedZoneAnchor=null;paintObjectTree();drawOverlays();});}}else removeSelectedDrawing();};
     popup.querySelector('[data-selected-delete]').addEventListener('click',deleteTarget);
-    popup.querySelector('[data-selected-duplicate]').addEventListener('click',async()=>{const d=selectedDrawing(),z=selectedZone();if(d){const duplicate=cloneDrawings([d])[0];delete duplicate.id;duplicate.name=duplicate.name?`${duplicate.name} copy`:undefined;saveDrawing(duplicate);}else if(z){const result=await window.tvSaveZoneEdit?.({op:'add',low:z.low,high:z.high,start_time:z.start_time});const copy=(result?.zones||[]).at(-1);if(copy){state.selectedZoneId=copy.id;state.selectedZoneAnchor=null;paintObjectTree();drawOverlays();}}popup.querySelector('[data-selected-menu]').hidden=true;});
+    popup.querySelector('[data-selected-duplicate]').addEventListener('click',async()=>{const d=selectedDrawing(),z=selectedZone();if(d){const duplicate=cloneDrawings([d])[0];delete duplicate.id;duplicate.name=duplicate.name?`${duplicate.name} copy`:undefined;saveDrawing(duplicate);}else if(z){const result=await window.tvSaveZoneEdit?.({op:'add',low:z.low,high:z.high,start_time:z.start_time,end_time:z.end_time});const copy=(result?.zones||[]).at(-1);if(copy){state.selectedZoneId=copy.id;state.selectedZoneAnchor=null;paintObjectTree();drawOverlays();}}popup.querySelector('[data-selected-menu]').hidden=true;});
     popup.querySelector('[data-selected-front]').addEventListener('click',()=>reorderSelectedDrawing(true));popup.querySelector('[data-selected-back]').addEventListener('click',()=>reorderSelectedDrawing(false));
     popup.querySelector('[data-selected-extend-left]').addEventListener('click',()=>toggleSelectedDrawing('extendLeft'));
     popup.querySelector('[data-selected-extend-right]').addEventListener('click',()=>toggleSelectedDrawing('extendRight'));
@@ -944,7 +981,9 @@
     if(tool==='zone'){
       state.pending=null;
       if(g.moved){const low=Math.round(Math.min(g.start.price,p.price)*100)/100,high=Math.round(Math.max(g.start.price,p.price)*100)/100;
-        if(high-low>=0.05){const startTime=new Date(g.start.time*1000).toISOString();Promise.resolve(window.tvSaveZoneEdit?.({op:'add',low,high,start_time:startTime})).then(result=>{const zone=(result?.zones||[]).at(-1);if(zone)state.selectedZoneId=zone.id;paintObjectTree();drawOverlays();});}
+        // The box spans exactly the dragged width; a purely vertical drag gets 20 bars so it stays visible.
+        const t0=Math.min(g.start.time,p.time),t1=Math.max(g.start.time,p.time),bar=60*(TF_MIN[state.tf]||1),t1Final=t1-t0>=bar?t1:t0+20*bar;
+        if(high-low>=0.05){const startTime=new Date(t0*1000).toISOString(),endTime=new Date(t1Final*1000).toISOString();Promise.resolve(window.tvSaveZoneEdit?.({op:'add',low,high,start_time:startTime,end_time:endTime})).then(result=>{const zone=(result?.zones||[]).at(-1);if(zone)state.selectedZoneId=zone.id;paintObjectTree();drawOverlays();});}
       }
       finishDrawingTool(tool);drawOverlays();return;
     }
@@ -1085,7 +1124,7 @@
     $('#tv-grid-visible').addEventListener('change', ev => { const color = ev.target.checked ? themeOptions().grid : 'rgba(0,0,0,0)'; state.chart.applyOptions({ grid: { vertLines: { color }, horzLines: { color } } }); });
     $('#tv-crosshair-visible').addEventListener('change', ev => { state.chart.applyOptions({ crosshair: { mode: ev.target.checked ? LightweightCharts.CrosshairMode.Normal : LightweightCharts.CrosshairMode.Hidden } }); });
     $('#tv-overlays-button').addEventListener('click', () => { const menu=$('#tv-overlays-menu');menu.hidden=!menu.hidden;if(!menu.hidden)placePopover($('#tv-overlays-button'),menu); });
-    [['tv-show-zones','showZones'],['tv-show-obfvg','showObFvg'],['tv-show-liquidity','showLiquidity'],['tv-show-trade-markers','showTradeMarkers'],['tv-show-open-trades','showOpenTrades']].forEach(([id,key])=>{const input=$(`#${id}`);input.checked=state[key];input.addEventListener('change',ev=>{state[key]=ev.target.checked;savePrefs();if(key==='showZones'){state.candle.applyOptions({autoscaleInfoProvider:autoscaleWithStructure});state.chart.priceScale('right').applyOptions({autoScale:true});}if(key==='showTradeMarkers')drawTradeMarkers(window.tvData);else drawOverlays();});});
+    [['tv-show-zones','showZones'],['tv-show-manual-zones','showManualZones'],['tv-show-important-zones','showImportantZones'],['tv-show-obfvg','showObFvg'],['tv-show-liquidity','showLiquidity'],['tv-show-trade-markers','showTradeMarkers'],['tv-show-open-trades','showOpenTrades']].forEach(([id,key])=>{const input=$(`#${id}`);input.checked=state[key];input.addEventListener('change',ev=>{state[key]=ev.target.checked;savePrefs();if(key==='showZones'){state.candle.applyOptions({autoscaleInfoProvider:autoscaleWithStructure});state.chart.priceScale('right').applyOptions({autoScale:true});}if(key==='showTradeMarkers')drawTradeMarkers(window.tvData);else drawOverlays();});});
     $('#chart-reset').addEventListener('click', () => { state.chart.timeScale().fitContent(); state.chart.priceScale('right').applyOptions({ autoScale: true, mode: LightweightCharts.PriceScaleMode.Normal }); });
     $$('[data-tv-range]').forEach(b => b.addEventListener('click', () => setRange(b.dataset.tvRange)));
     const drawingSvg=$('#tv-chart-overlay'); drawingSvg.style.pointerEvents=state.tool==='cursor'?'none':'auto'; drawingSvg.addEventListener('pointerdown',drawingToolPointerDown,true); drawingSvg.addEventListener('pointermove',drawingToolPointerMove,true); drawingSvg.addEventListener('pointerup',drawingToolPointerUp,true); drawingSvg.addEventListener('pointercancel',drawingToolPointerCancel,true); drawingSvg.addEventListener('pointerleave',()=>{if(!state.drawGesture){state.drawCursor=null;drawDrawingPreview();}}); drawingSvg.addEventListener('click',drawingPathClick,true); drawingSvg.addEventListener('pointerdown',drawingPointerDown); drawingSvg.addEventListener('pointermove',drawingPointerMove); drawingSvg.addEventListener('pointerup',drawingPointerUp); drawingSvg.addEventListener('pointercancel',drawingPointerUp);

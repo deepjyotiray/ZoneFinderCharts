@@ -2,7 +2,11 @@
 *.py[cod]
 .pytest_cache/
 .venv/
-data/
+# data/ holds the price database and the login secret: never commit those.
+# The saved chart zones ARE versioned, so a worse set of zones can be reverted.
+data/*
+!data/zones_*.json
+data/zones_*.backup-*.json
 .env
 *.log
 

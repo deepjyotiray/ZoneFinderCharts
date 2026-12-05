@@ -28,8 +28,11 @@ MAX_W, MIN_W, AWAY = 3.6 * WSCALE, 1.1 * SCALE, 3.0 * SCALE
 SIDE = 2
 SPREAD = 2.0 * SCALE        # wick tips this close: the top is their average
 GAP = 1.0 * SCALE           # a wick this close under a body still rejects at that body
-CLUSTER_TOL = 0.5 * SCALE   # wick-cluster: 3+ wick tips within this many points of each other
-CLUSTER_N, CLUSTER_H = 3, 3.0
+# wick clusters: M5 = tight (the user's 27 Nov M5 zone, 3 wicks within 0.3 pt); M15 and up = the user's 26 Nov
+# M15 zones (3569.18-3571.05: 9 wicks over 8 h; 3552.11-3555.58: 4 wicks) - 4+ wicks within 5.5 pts in 6 h
+WIDE = TF != "M5"
+CLUSTER_TOL = (5.5 if WIDE else 0.5) * SCALE
+CLUSTER_N, CLUSTER_H = (4, 6.0) if WIDE else (3, 3.0)
 MAX_GAP_H = 12.0          # the two rejections must come within this many hours
 END_BARS = {"M5": 18, "M15": 16, "M30": 8, "H1": 4}.get(TF, 4)
 IST = pd.Timedelta(hours=5, minutes=30)
@@ -83,7 +86,8 @@ for a_i, a in enumerate(swings):
 # Wick clusters (the user's 27 Nov M5 zone 3653.56-3655.12): 3+ candles whose upper wicks stop within CLUSTER_TOL
 # of each other inside CLUSTER_H hours, no candle closing above them in between, and price leaving the level
 # (AWAY) between the first and last wick. Zone: from the highest wick tip down to MIN_W under the lowest.
-wicky = [i for i in range(len(df)) if hi[i] - top[i] >= 0.3 * SCALE]
+wicky = [i for i in range(len(df)) if hi[i] - top[i] >= 0.3]
+clusters = []
 for n, a in enumerate(wicky):
     group = [a]
     for b in wicky[n + 1:]:
@@ -91,16 +95,26 @@ for n, a in enumerate(wicky):
             break
         if max(hi[x] for x in group + [b]) - min(hi[x] for x in group + [b]) <= CLUSTER_TOL:
             group.append(b)
-    if len(group) < CLUSTER_N or not (start <= df.time[group[-1]] < end):
+    if len(group) < CLUSTER_N or not (start <= df.time[group[0]] < end and start <= df.time[group[-1]] < end + pd.Timedelta(hours=9)):
         continue
     f, l = group[0], group[-1]
     cap, floor = max(hi[x] for x in group), min(hi[x] for x in group)
     if max(df.close.values[f:l + 1]) > cap or floor - min(lo[f:l + 1]) < AWAY:
         continue
+    tips = sorted((float(hi[x]) for x in group), reverse=True)
+    if WIDE and len(tips) > 3:   # top = average of the 3 highest wicks, bottom = average of the other wick tips
+        z_hi, z_lo = sum(tips[:3]) / 3, sum(tips[3:]) / len(tips[3:])
+    else:
+        z_hi, z_lo = cap, floor - MIN_W
+    z_lo = min(z_lo, z_hi - MIN_W)
     e = min(l + END_BARS, len(df) - 1)
-    zones.append({"low": round(min(floor - MIN_W, cap - MIN_W), 2), "high": round(cap, 2), "side": "resistance",
-                  "start": df.time[f].isoformat(), "end": df.time[e].isoformat(), "touches": len(group),
-                  "kinds": ["wicks"], "swings": [round(float(hi[x]), 2) for x in group]})
+    clusters.append({"low": round(z_lo, 2), "high": round(z_hi, 2), "side": "resistance",
+                     "start": df.time[f].isoformat(), "end": df.time[e].isoformat(), "touches": len(group),
+                     "kinds": ["wicks"], "swings": [round(t, 2) for t in tips]})
+# overlapping clusters: the one with the most wicks wins
+for z in sorted(clusters, key=lambda z: -z["touches"]):
+    if all(min(z["high"], k["high"]) <= max(z["low"], k["low"]) for k in zones if "wicks" in k["kinds"]):
+        zones.append(z)
 zones.sort(key=lambda z: z["start"])
 
 # overlapping double rejections at one level: keep the first (earliest) one

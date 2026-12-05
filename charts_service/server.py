@@ -62,6 +62,7 @@ def cached(key: tuple, ttl: float, producer) -> bytes:
 # Algo zones: chart timeframe -> the timeframe the finder runs on, and how many days back it reads.
 ALGO_TF = {"M1": "M5", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1", "H4": "H4"}
 ALGO_DAYS = {"M5": 5, "M15": 10, "M30": 20, "H1": 30, "H4": 60}
+ALGO_SIDES = {"resistance"}   # the user, 6 Dec: "only make resistance" - add "support" to bring support zones back
 FINDER = Path(__file__).resolve().parent.parent / "tools" / "swing_zones.py"
 _algo_locks: dict[tuple, threading.Lock] = {}
 
@@ -87,7 +88,8 @@ def algo_zone_payload(symbol: str, tf: str, last_t: int) -> dict:
                 raise ApiError(500, f"zone finder failed: {(run.stderr or run.stdout).strip()[-300:]}")
             found = json.loads(out.read_text(encoding="utf-8"))
     zones = [{"low": z["low"], "high": z["high"], "side": z["side"], "start": z["start"], "end": z["end"],
-              "touches": z.get("touches", 0), "flip": "flip" in z.get("kinds", [])} for z in found.get("zones", [])]
+              "touches": z.get("touches", 0), "flip": "flip" in z.get("kinds", [])} for z in found.get("zones", [])
+             if z["side"] in ALGO_SIDES]
     return {"symbol": symbol, "tf": tf, "from": start.isoformat(), "to": end.isoformat(), "zones": zones}
 
 

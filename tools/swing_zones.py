@@ -12,8 +12,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from charts_service.zone_finder import _rejection_band, _atr
 
-DATE, TF, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
-END_DATE = sys.argv[4] if len(sys.argv) > 4 else DATE   # optional last IST date (inclusive) for a range
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+NY = "--ny" in sys.argv   # New York session only: 08:00-17:00 New York time (DST-aware) on each date
+DATE, TF, OUT = ARGS[0], ARGS[1], ARGS[2]
+END_DATE = ARGS[3] if len(ARGS) > 3 else DATE   # optional last IST date (inclusive) for a range
 # H1 candles are about twice the size of M15 ones, so point-based sizes scale up with the timeframe
 SCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.4, "H1": 2.0, "H4": 4.0}.get(TF, 1.0)
 MAIN = 2 if TF in ("H1", "H4") else 3   # candles on each side for a zone's first swing
@@ -37,6 +39,9 @@ df = pd.DataFrame(c.execute("select t,o,h,l,c from candles where symbol='XAUUSD'
                   columns=["t", "open", "high", "low", "close"])
 df["time"] = pd.to_datetime(df.t, unit="s", utc=True)
 start = pd.Timestamp(DATE, tz="UTC") - IST; end = pd.Timestamp(END_DATE, tz="UTC") - IST + pd.Timedelta(days=1)
+if NY:   # the session's own window; swings before it still count as a zone's first swing (LOOKBACK_H)
+    start = pd.Timestamp(DATE + " 08:00", tz="America/New_York").tz_convert("UTC")
+    end = pd.Timestamp(END_DATE + " 17:00", tz="America/New_York").tz_convert("UTC")
 MAX_W, MIN_W, MIN_AWAY, WEAK_SEP, RANGE_MAX = (MAX_W * SCALE, MIN_W * SCALE, MIN_AWAY * SCALE,
                                                WEAK_SEP * SCALE, RANGE_MAX * SCALE)
 CHOP_SEP, FLIP_GAP = CHOP_SEP * SCALE, FLIP_GAP * SCALE
@@ -53,7 +58,7 @@ day0 = int((day.time < start).sum())   # index of the first bar of the requested
 dayN = int((day.time < end).sum())     # first bar after the requested day
 h, l, o, cl = (day[k].to_numpy(float) for k in ("high", "low", "open", "close"))
 bl, bh = np.minimum(o, cl), np.maximum(o, cl)
-print(f"{DATE} IST {TF}: {n} bars, ATR {atr:.2f}, range {l.min():.2f}-{h.max():.2f}")
+print(f"{DATE} {'NY session (IST ' + (start + IST).strftime('%H:%M') + '-' + (end + IST).strftime('%H:%M') + ')' if NY else 'IST'} {TF}: {n} bars, ATR {atr:.2f}, range {l.min():.2f}-{h.max():.2f}")
 
 
 def pivots(p):
@@ -299,6 +304,9 @@ for z in sorted(picked, key=lambda z: (-(z["high"] - z["low"]), -z["touches"])):
     kept.append(z)
 picked = kept
 picked.sort(key=lambda z: -z["low"])
+if NY:   # boxes are drawn from the session open, not from an earlier first swing
+    for z in picked:
+        z["start"] = max(pd.Timestamp(z["start"]), start).isoformat()
 fmt =lambda s: (pd.Timestamp(s) + IST).strftime("%d %H:%M")
 for z in picked:
     print(f'{z["low"]:.2f}-{z["high"]:.2f} w {z["high"]-z["low"]:.2f} {z["side"]:10} touches {z["touches"]} {z["kinds"]}  IST {fmt(z["start"])} -> {fmt(z["end"])}')

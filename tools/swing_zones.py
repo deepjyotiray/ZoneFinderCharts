@@ -3,8 +3,8 @@
      (not the single longest wick).
   2. The zone counts only if price leaves it and a LATER swing (high or low) touches it again.
   3. The box runs from the first swing to the last swing that touched it.
-Day = IST calendar day. Usage: swing_zones.py YYYY-MM-DD TF OUT.json [END-DATE] [--ny] [--all] [--zz]
-  --ny   New York session only   --all  keep small/choppy zones too   --zz  print the major turns
+Day = IST calendar day. Usage: swing_zones.py YYYY-MM-DD TF OUT.json [END-DATE] [--ny|--london] [--all] [--zz]
+  --ny   New York session only   --london  London session only   --all  keep small/choppy zones too   --zz  print the major turns
 """
 import sys, sqlite3, json
 import numpy as np, pandas as pd
@@ -14,7 +14,10 @@ sys.path.insert(0, str(ROOT))
 from charts_service.zone_finder import _rejection_band, _atr
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
-NY = "--ny" in sys.argv   # New York session only: 08:00-17:00 New York time (DST-aware) on each date
+# session only (DST-aware), 08:00-17:00 local time on each date: --ny New York, --london London
+SESSION = "America/New_York" if "--ny" in sys.argv else "Europe/London" if "--london" in sys.argv else None
+SNAME = {"America/New_York": "NY", "Europe/London": "London"}.get(SESSION)
+NY = SESSION is not None
 DATE, TF, OUT = ARGS[0], ARGS[1], ARGS[2]
 END_DATE = ARGS[3] if len(ARGS) > 3 else DATE   # optional last IST date (inclusive) for a range
 # H1 candles are about twice the size of M15 ones, so point-based sizes scale up with the timeframe
@@ -41,8 +44,8 @@ df = pd.DataFrame(c.execute("select t,o,h,l,c from candles where symbol='XAUUSD'
 df["time"] = pd.to_datetime(df.t, unit="s", utc=True)
 start = pd.Timestamp(DATE, tz="UTC") - IST; end = pd.Timestamp(END_DATE, tz="UTC") - IST + pd.Timedelta(days=1)
 if NY:   # the session's own window; swings before it still count as a zone's first swing (LOOKBACK_H)
-    start = pd.Timestamp(DATE + " 08:00", tz="America/New_York").tz_convert("UTC")
-    end = pd.Timestamp(END_DATE + " 17:00", tz="America/New_York").tz_convert("UTC")
+    start = pd.Timestamp(DATE + " 08:00", tz=SESSION).tz_convert("UTC")
+    end = pd.Timestamp(END_DATE + " 17:00", tz=SESSION).tz_convert("UTC")
 MAX_W, MIN_W, MIN_AWAY, WEAK_SEP, RANGE_MAX = (MAX_W * SCALE, MIN_W * SCALE, MIN_AWAY * SCALE,
                                                WEAK_SEP * SCALE, RANGE_MAX * SCALE)
 CHOP_SEP, FLIP_GAP = CHOP_SEP * SCALE, FLIP_GAP * SCALE
@@ -60,7 +63,7 @@ day0 = int((day.time < start).sum())   # index of the first bar of the requested
 dayN = int((day.time < end).sum())     # first bar after the requested day
 h, l, o, cl = (day[k].to_numpy(float) for k in ("high", "low", "open", "close"))
 bl, bh = np.minimum(o, cl), np.maximum(o, cl)
-print(f"{DATE} {'NY session (IST ' + (start + IST).strftime('%H:%M') + '-' + (end + IST).strftime('%H:%M') + ')' if NY else 'IST'} {TF}: {n} bars, ATR {atr:.2f}, range {l.min():.2f}-{h.max():.2f}")
+print(f"{DATE} {str(SNAME) + ' session (IST ' + (start + IST).strftime('%H:%M') + '-' + (end + IST).strftime('%H:%M') + ')' if NY else 'IST'} {TF}: {n} bars, ATR {atr:.2f}, range {l.min():.2f}-{h.max():.2f}")
 
 
 def pivots(p):

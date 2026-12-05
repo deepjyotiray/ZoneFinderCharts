@@ -401,7 +401,7 @@ for sc, L, (_, R, S, side) in sorted(cands, key=lambda c: c[0], reverse=True):
 # a box keeps running while price keeps coming back into it - each return within GAP_H of trading time of the
 # previous one, at most EXT_H of trading time - and ends END_H after the last return. Read from all candles
 # (weekends have no bars, so a Friday zone runs on into Monday's retests).
-GAP_H, EXT_H, END_H = 8.0, 72.0, 2.0
+GAP_H, EXT_H, END_H = 8.0 * SCALE, 72.0 * SCALE, 2.0 * SCALE   # longer on H1/H4
 bar_s = float(df.t.iloc[1] - df.t.iloc[0]) if len(df) > 1 else 900.0
 gap_b, ext_b, end_b = (int(x * 3600 / bar_s) for x in (GAP_H, EXT_H, END_H))
 DH, DL, DT = df.high.to_numpy(float), df.low.to_numpy(float), df.time
@@ -476,14 +476,19 @@ big = []
 # a clean flip (>= FLIP_MIN touches each side) wins over a nearby zone: the user kept 3560-3562.5 over 3552-3555.5
 for z in ([] if "--all" in sys.argv else sorted(picked, key=lambda z: ("clean" not in z["kinds"], -z["react"], -z["touches"]))):
     why = None
-    if z["react"] <= 0:
+    # flips (resistance became support or support became resistance) stay even without a major turn: the user
+    # re-drew the H1 flips the filter had dropped (4074-4082, 3864-3874, 3551-3558, 5-24 Nov)
+    if z["react"] <= 0 and "flip" not in z["kinds"]:
         why = "no major turn"
     else:
-        near = [k for k in big if _boxes_meet(z, k) and _gap(z, k) < SPACE_ATR * atr]
+        # flips are never dropped for being near another zone, and never push one out (the user kept 3869-3874
+        # next to 3850-3853 and 3551-3556 next to 3562-3566 on H1); spacing applies between other zones only
+        near = [] if "flip" in z["kinds"] else [k for k in big if "flip" not in k["kinds"] and _boxes_meet(z, k)
+                                                 and _gap(z, k) < min(SPACE_ATR * atr, 2 * MAX_W)]
         if near:
             why = f"near bigger {near[0]['low']:.2f}-{near[0]['high']:.2f}"
     if why:
-        print(f"  (not big {z['low']:.2f}-{z['high']:.2f}: {why})")
+        print(f"  (not big {z['low']:.2f}-{z['high']:.2f} {z['side']} {z['kinds']}: {why})")
         continue
     big.append(z)
 picked = picked if "--all" in sys.argv else big   # --all: every zone, as before 5 Dec

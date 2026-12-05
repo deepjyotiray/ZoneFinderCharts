@@ -2,13 +2,14 @@
 
 Usage: python tools/save_zones.py ZONES.json [--replace]
   --replace   delete every saved zone first (the chart then shows only these)
-Zones that overlap an existing zone in both price and time are skipped, so the user's own edits win.
+Zones that overlap (or sit within NEAR points of) an existing zone in both price and time are skipped, so the user's own edits win.
 Resistance is drawn dark red, support dark green.
 """
 import json
 import sys
 import urllib.request
 
+NEAR = 2.5   # a zone within this many points of one already on the chart (same time) counts as covered
 URL = "http://127.0.0.1:8780/api/v1/zones/edits?symbol=XAUUSD"
 
 
@@ -26,7 +27,7 @@ def main():
     have = call()["zones"]
     added = 0
     for z in json.load(open(path))["zones"]:
-        if any(z["low"] <= k["high"] and z["high"] >= k["low"] and z["start"] <= (k.get("end_time") or "9")
+        if any(z["low"] <= k["high"] + NEAR and z["high"] >= k["low"] - NEAR and z["start"] <= (k.get("end_time") or "9")
                and z["end"] >= (k.get("start_time") or "") for k in have):
             print(f"skip {z['low']}-{z['high']}: an existing zone already covers it")
             continue

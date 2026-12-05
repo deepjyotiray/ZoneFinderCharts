@@ -77,8 +77,8 @@
     },
     {
       "id": "8bc18e156911",
-      "low": 3620.03,
-      "high": 3624.35,
+      "low": 3626.33,
+      "high": 3628.71,
       "start_time": "2026-11-19T23:30:00+00:00",
       "end_time": "2026-12-01T18:00:00+00:00",
       "color": "#00695c",
@@ -86,7 +86,7 @@
       "locked": false,
       "hidden": false,
       "created_at": "2026-12-05T14:49:36+00:00",
-      "updated_at": "2026-12-05T14:49:36+00:00",
+      "updated_at": "2026-12-05T17:38:12+00:00",
       "by": "web",
       "group": "important"
     },
@@ -212,8 +212,8 @@
     },
     {
       "id": "6fb47f25dfa0",
-      "low": 3656.34,
-      "high": 3660.66,
+      "low": 3662.22,
+      "high": 3667.67,
       "start_time": "2026-11-19T16:30:00+00:00",
       "end_time": "2026-12-01T16:30:00+00:00",
       "color": "#00695c",
@@ -221,14 +221,14 @@
       "locked": false,
       "hidden": false,
       "created_at": "2026-12-05T14:49:36+00:00",
-      "updated_at": "2026-12-05T14:49:36+00:00",
+      "updated_at": "2026-12-05T17:35:38+00:00",
       "by": "web",
       "group": "important"
     },
     {
       "id": "9d25ba126274",
-      "low": 3632.68,
-      "high": 3637.0,
+      "low": 3637.09,
+      "high": 3640.25,
       "start_time": "2026-11-23T00:30:00+00:00",
       "end_time": "2026-12-01T18:00:00+00:00",
       "color": "#b71c1c",
@@ -236,7 +236,7 @@
       "locked": false,
       "hidden": false,
       "created_at": "2026-12-05T14:49:36+00:00",
-      "updated_at": "2026-12-05T14:49:36+00:00",
+      "updated_at": "2026-12-05T17:36:53+00:00",
       "by": "web",
       "group": "important"
     },
@@ -258,7 +258,7 @@
     {
       "id": "b86ae490f48a",
       "low": 3534.38,
-      "high": 3538.7,
+      "high": 3538.47,
       "start_time": "2026-11-20T07:00:00+00:00",
       "end_time": "2026-11-27T14:00:00+00:00",
       "color": "#00695c",
@@ -266,7 +266,7 @@
       "locked": false,
       "hidden": false,
       "created_at": "2026-12-05T14:49:36+00:00",
-      "updated_at": "2026-12-05T14:49:36+00:00",
+      "updated_at": "2026-12-05T17:37:38+00:00",
       "by": "web",
       "group": "important"
     },
@@ -380,13 +380,13 @@
       "low": 3562.26,
       "high": 3566.58,
       "start_time": "2026-11-20T06:00:00+00:00",
-      "end_time": "2026-11-27T04:00:00+00:00",
+      "end_time": "2026-11-30T01:15:00+00:00",
       "color": "#00695c",
       "opacity": 0.28,
       "locked": false,
       "hidden": false,
       "created_at": "2026-12-05T14:49:36+00:00",
-      "updated_at": "2026-12-05T14:49:37+00:00",
+      "updated_at": "2026-12-05T17:37:14+00:00",
       "by": "web",
       "group": "important"
     },
@@ -434,6 +434,20 @@
       "updated_at": "2026-12-05T14:49:37+00:00",
       "by": "web",
       "group": "important"
+    },
+    {
+      "id": "dcf8fdd0e4f6",
+      "low": 3523.58,
+      "high": 3525.45,
+      "start_time": "2026-11-25T06:30:00+00:00",
+      "end_time": "2026-11-26T02:15:00+00:00",
+      "color": "#e0b83f",
+      "opacity": 0.16,
+      "locked": false,
+      "hidden": false,
+      "created_at": "2026-12-05T17:37:29+00:00",
+      "updated_at": "2026-12-05T17:37:29+00:00",
+      "by": "web"
     }
   ],
   "removed": []

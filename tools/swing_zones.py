@@ -1,0 +1,305 @@
+"""Swing-touch zones (the user's rule):
+  1. A swing candle's zone runs from its BODY edge to where the wicks of that swing reach on average
+     (not the single longest wick).
+  2. The zone counts only if price leaves it and a LATER swing (high or low) touches it again.
+  3. The box runs from the first swing to the last swing that touched it.
+Day = IST calendar day. Usage: swing_zones.py YYYY-MM-DD TF OUT.json
+"""
+import sys, sqlite3, json
+import numpy as np, pandas as pd
+from pathlib import Path
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from charts_service.zone_finder import _rejection_band, _atr
+
+DATE, TF, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+END_DATE = sys.argv[4] if len(sys.argv) > 4 else DATE   # optional last IST date (inclusive) for a range
+# H1 candles are about twice the size of M15 ones, so point-based sizes scale up with the timeframe
+SCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.4, "H1": 2.0, "H4": 4.0}.get(TF, 1.0)
+MAIN = 2 if TF in ("H1", "H4") else 3   # candles on each side for a zone's first swing
+TOUCH = 2                   # candles on each side for a later touching swing
+MAX_W = 3.6                 # widest box in points (widths the user accepted)
+RANGE_MAX = 15.0            # a "range" is two edge zones at most this far from the middle zone
+MIN_W = 1.1               # thinnest box in points (the user's boxes are ~1.1-2 wide)
+CLUSTER_H = 5.0            # a wick cluster's wicks must all fall within this many hours
+AHEAD_H = 12.0              # hours into the next day a box may keep running
+SHELF_MIN = 4               # same-side wicks needed for a "shelf" zone (repeated rejection from one side)
+CHOP_SEP = 4.0             # two zones closer than this (points) in a choppy market: keep only the stronger
+FLIP_GAP = 2.0              # support + resistance zones this close together merge into one flip zone
+EXTEND_H = 24.0             # a box may run this long after its last touch until price closes through it
+WEAK_SEP = 3.0             # a once-touched swing zone this close to a stronger zone is dropped          # wick-cluster flips must happen within this many hours
+LOOKBACK_H = 6.0           # hours before the day searched for a zone's first swing
+MIN_AWAY = 3.0             # price must move at least this far (points) away before a new touch counts
+END_BARS = {"M5": 18, "M15": 16, "M30": 8, "H1": 4}.get(TF, 4)            # box runs ~1.5 h past the last touching swing, like the user's corrections
+IST = pd.Timedelta(hours=5, minutes=30)
+c = sqlite3.connect(str(ROOT / "data" / "charts.sqlite3"))
+df = pd.DataFrame(c.execute("select t,o,h,l,c from candles where symbol='XAUUSD' and tf=? order by t", (TF,)).fetchall(),
+                  columns=["t", "open", "high", "low", "close"])
+df["time"] = pd.to_datetime(df.t, unit="s", utc=True)
+start = pd.Timestamp(DATE, tz="UTC") - IST; end = pd.Timestamp(END_DATE, tz="UTC") - IST + pd.Timedelta(days=1)
+MAX_W, MIN_W, MIN_AWAY, WEAK_SEP, RANGE_MAX = (MAX_W * SCALE, MIN_W * SCALE, MIN_AWAY * SCALE,
+                                               WEAK_SEP * SCALE, RANGE_MAX * SCALE)
+CHOP_SEP, FLIP_GAP = CHOP_SEP * SCALE, FLIP_GAP * SCALE
+BIG_SEP = 8.0 * SCALE       # zones closer than this (points), active together: keep only the bigger (wider) one
+AHEAD_H = max(AHEAD_H, 24.0)   # read far enough ahead for boxes to run into the next day
+upto = df[df.time < end].reset_index(drop=True)
+atr = float(_atr(upto, 14)[-1])
+# the first swing of a zone may sit on the previous evening; zones still need a touch on the day itself.
+# Candles up to AHEAD_H into the next day are read too, so a box can keep running while price keeps touching it.
+full = df[df.time < end + pd.Timedelta(hours=AHEAD_H)]
+day = full[full.time >= start - pd.Timedelta(hours=LOOKBACK_H)].reset_index(drop=True)
+n = len(day)
+day0 = int((day.time < start).sum())   # index of the first bar of the requested day
+dayN = int((day.time < end).sum())     # first bar after the requested day
+h, l, o, cl = (day[k].to_numpy(float) for k in ("high", "low", "open", "close"))
+bl, bh = np.minimum(o, cl), np.maximum(o, cl)
+print(f"{DATE} IST {TF}: {n} bars, ATR {atr:.2f}, range {l.min():.2f}-{h.max():.2f}")
+
+
+def pivots(p):
+    lows = [i for i in range(p, n - p) if l[i] <= l[i-p:i+p+1].min()]
+    highs = [i for i in range(p, n - p) if h[i] >= h[i-p:i+p+1].max()]
+    return lows, highs
+
+
+main_lows, main_highs = pivots(MAIN)
+t_lows, t_highs = pivots(TOUCH)
+tol = 0.15 * atr
+zones = []
+for side, origins in (("support", main_lows), ("resistance", main_highs)):
+    for i in origins:
+        if i >= dayN:
+            continue
+        reach = l[i] + 0.4 * atr if side == "support" else h[i] - 0.4 * atr
+        bars = [j for j in range(max(0, i - 2), min(n, i + 3)) if (l[j] <= reach if side == "support" else h[j] >= reach)]
+        # later swings are matched against the first swing's whole wick-to-body range (capped at 0.8 ATR)
+        if side == "resistance":
+            lo, hi = max(bh[i], h[i] - 0.8 * atr), h[i]
+        else:
+            lo, hi = l[i], min(bl[i], l[i] + 0.8 * atr)
+        if hi - lo < 0.3:
+            mid = (lo + hi) / 2; lo, hi = mid - 0.15, mid + 0.15
+        touches, left = [], False
+        tsec = day.t.to_numpy()
+        for j in range(i + 1, n):
+            # later swings anywhere in the rest of the day count (the user extends to the last one)
+            # price must leave the zone before a later swing can count as a new touch
+            away = max((0.35 if TF in ("H1", "H4") else 0.5) * atr, MIN_AWAY)
+            if l[j] > hi + away or h[j] < lo - away:
+                left = True
+            if not left:
+                continue
+            if j in t_lows and lo - tol <= l[j] <= hi + tol and bl[j] >= lo - tol:
+                touches.append((j, "low")); left = False
+            elif j in t_highs and lo - tol <= h[j] <= hi + tol and bh[j] <= hi + tol:
+                touches.append((j, "high")); left = False
+        if not touches or touches[-1][0] < day0:
+            continue
+        last = touches[-1][0]
+        # final box: covers the wick tips of the first swing and every touching swing, but never
+        # reaches past the first swing's body (wick-to-body, as the user draws it)
+        tips = [l[i] if side == "support" else h[i]] + [l[j] if k == "low" else h[j] for j, k in touches]
+        # outer edge: where most wicks reach (80th/20th percentile), so one extreme wick is left out;
+        # inner edge: down to the first swing's body if a later wick reached it, else the wick cluster
+        p20, p80 = float(np.percentile(tips, 20)), float(np.percentile(tips, 80))
+        if side == "resistance":
+            zlo, zhi = min(max(min(tips), bh[i]), p20), p80
+        else:
+            zlo, zhi = p20, max(min(max(tips), bl[i]), p80)
+        # inner edge reaches the BODY: where the candles that wicked into the zone actually closed
+        # (support: their body bottoms, resistance: their body tops), averaged, within MAX_W of the wick edge
+        near = sorted({k for j in [i] + [t for t, _ in touches] for k in range(max(0, j - 1), min(n, j + 2))})
+        if side == "support":
+            bodies = [bl[k] for k in near if zlo - tol <= l[k] <= zhi + tol and zlo < bl[k] <= zlo + MAX_W]
+            if bodies: zhi = max(zhi, float(np.mean(bodies)))
+        else:
+            bodies = [bh[k] for k in near if zlo - tol <= h[k] <= zhi + tol and zhi - MAX_W <= bh[k] < zhi]
+            if bodies: zlo = min(zlo, float(np.mean(bodies)))
+        if zhi - zlo < MIN_W:
+            mid = (zlo + zhi) / 2; zlo, zhi = mid - MIN_W / 2, mid + MIN_W / 2
+        if zhi - zlo > MAX_W:   # keep the wick (outer) edge, trim toward the body
+            if side == "resistance": zlo = zhi - MAX_W
+            else: zhi = zlo + MAX_W
+        zones.append({"low": round(zlo, 2), "high": round(zhi, 2), "side": side, "i": i, "last": last,
+                      "touches": len(touches), "kinds": [k for _, k in touches],
+                      "start": day.time[max(0, i - 1)].isoformat(),
+                      "end": day.time[min(n - 1, last + END_BARS)].isoformat()})
+
+# Wick-cluster flips: small local highs and lows (1 candle each side) whose wicks keep stopping at the
+# same price, first from one side then from the other (>= 2 highs and >= 2 lows within CLUSTER_H hours).
+# every candle that leaves a visible wick counts: its high (body below) or its low (body above)
+loc_hi = [j for j in range(n) if h[j] - bh[j] >= 0.2]
+loc_lo = [j for j in range(n) if bl[j] - l[j] >= 0.2]
+tipsall = sorted([(j, h[j], "high") for j in loc_hi] + [(j, l[j], "low") for j in loc_lo])
+w = min(2.0 * SCALE, max(1.0 * SCALE, 0.35 * atr))
+tsec = day.t.to_numpy()
+for j0, p0, k0 in tipsall:
+    if j0 >= dayN:
+        continue
+    grp = [(j, p, k) for j, p, k in tipsall if j >= j0 and abs(p - p0) <= w / 2 and tsec[j] - tsec[j0] <= CLUSTER_H * 3600]
+    highs = [g for g in grp if g[2] == "high"]; lows = [g for g in grp if g[2] == "low"]
+    first_side = grp[0][2]
+    kind = None
+    if len(highs) >= 2 and len(lows) >= 2:
+        # a flip: the first side's wicks come before the other side's wicks
+        other = lows if first_side == "high" else highs
+        same = highs if first_side == "high" else lows
+        if min(g[0] for g in other) >= sorted(g[0] for g in same)[1]:
+            kind = "cluster"
+    if kind is None:
+        # a shelf: one side's wicks keep stopping at the same price (>= SHELF_MIN), and no candle closes through it
+        # shelves may be taller (up to MAX_W): regroup this side's wicks with the wider band
+        same = [(j, p, k) for j, p, k in tipsall if k == first_side and j >= j0 and abs(p - p0) <= MAX_W / 2
+                and tsec[j] - tsec[j0] <= CLUSTER_H * 3600]
+        if len(same) >= SHELF_MIN:
+            grp = same
+            lo_s, hi_s = min(p for _, p, _ in same), max(p for _, p, _ in same)
+            span = range(j0, max(g[0] for g in same) + 1)
+            through = any(cl[j] > hi_s for j in span) if first_side == "high" else any(cl[j] < lo_s for j in span)
+            if not through:
+                kind = "shelf"
+    if kind is None or len(grp) > 9:   # 10+ wicks at one price in a few hours = price just ranging there
+        continue
+    prices = [p for _, p, _ in grp]
+    # the user widens cluster/shelf boxes to cover nearly all their wicks (10th-90th percentile)
+    zlo, zhi = float(np.percentile(prices, 10)), float(np.percentile(prices, 90))
+    if zhi - zlo < MIN_W:
+        mid = (zlo + zhi) / 2; zlo, zhi = mid - MIN_W / 2, mid + MIN_W / 2
+    last = max(g[0] for g in grp)
+    if last < day0:
+        continue
+    zones.append({"low": round(zlo, 2), "high": round(zhi, 2), "side": "resistance" if first_side == "high" else "support",
+                  "i": j0, "last": last, "touches": len(grp) - 1, "kinds": [kind],
+                  "start": day.time[max(0, j0 - 1)].isoformat(), "end": day.time[min(n - 1, last + END_BARS)].isoformat()})
+
+# same price and same time -> keep the one with more later touches (then the earlier origin)
+# The day's extreme high/low touched only once gives way to a shelf of repeated wicks just inside it
+# (the user moved the day-high zone down onto the shelf).
+tsec = day.t.to_numpy()
+dh, dl = h[day0:dayN].max(), l[day0:dayN].min()
+shelves = [z for z in zones if z["kinds"] == ["shelf"]]
+def _extreme_once(z):
+    if z["touches"] > 1 or z["kinds"][0] in ("cluster", "shelf"):
+        return False
+    if not (z["high"] >= dh - 3.0 or z["low"] <= dl + 3.0):
+        return False
+    return any(abs((z["low"] + z["high"]) / 2 - (s["low"] + s["high"]) / 2) <= 8 and s["side"] == z["side"] for s in shelves)
+zones = [z for z in zones if not _extreme_once(z)]
+zones.sort(key=lambda z: (z["kinds"][0] in ("cluster", "shelf"), -z["touches"], z["i"]))  # swing zones first, clusters fill gaps
+picked = []
+for z in zones:
+    sep = 0.25 * atr  # near-duplicates (almost touching, same time) collapse into the stronger zone
+    if any(z["low"] <= p["high"] + sep and z["high"] >= p["low"] - sep and z["i"] <= p["last"] and z["last"] >= p["i"] for p in picked):
+        continue
+    picked.append(z)
+# The user marks range edges, not levels inside a range: drop a zone that sits between a stronger swing
+# zone below and one above (each touched >= 2 times) that are active at the same time, within RANGE_MAX points.
+def overlap_t(a, b):
+    return a["i"] <= b["last"] and a["last"] >= b["i"]
+
+
+def clean_flip(z):
+    """True when the zone rejected from one side (>= 2) and then held from the other side (>= 2), once."""
+    lo, hi, roles = z["low"], z["high"], []
+    for j in range(z["i"], z["last"] + 1):
+        if lo - 0.5 <= l[j] <= hi and bl[j] > hi: roles.append("S")
+        elif lo <= h[j] <= hi + 0.5 and bh[j] < lo: roles.append("R")
+    blocks = [r for k, r in enumerate(roles) if k == 0 or roles[k-1] != r]
+    return len(blocks) == 2 and roles.count(blocks[0]) >= 2 and roles.count(blocks[1]) >= 1
+strong = [p for p in picked if p["kinds"][0] not in ("cluster", "shelf") and p["touches"] >= 2]
+keep = []
+for z in picked:
+    below = [p for p in strong if p is not z and p["high"] < z["low"] and overlap_t(p, z) and z["low"] - p["high"] <= RANGE_MAX]
+    above = [p for p in strong if p is not z and p["low"] > z["high"] and overlap_t(p, z) and p["low"] - z["high"] <= RANGE_MAX]
+    if below and above and z not in strong and not clean_flip(z):
+        print(f"  (dropped mid-range {z['low']:.2f}-{z['high']:.2f})")
+        continue
+    keep.append(z)
+picked = keep
+# a swing zone touched only once, right next to a stronger zone (>= 3 touches) active within ~4 h, is noise
+slack = 4 * 3600
+def near_t(a, b):
+    return tsec[a["i"]] <= tsec[b["last"]] + slack and tsec[a["last"]] + slack >= tsec[b["i"]]
+picked = [z for z in picked if not (z["touches"] <= 1 and z["kinds"][0] not in ("cluster", "shelf") and any(
+    p is not z and p["kinds"][0] != "shelf" and p["touches"] >= 3 and near_t(z, p)
+    and z["low"] <= p["high"] + WEAK_SEP and z["high"] >= p["low"] - WEAK_SEP for p in picked))]
+# Same price, one box right after another (gap <= 2 h): the user draws that as ONE zone. Merge them,
+# keeping the price band of the most-touched box and the combined time span.
+def _share(a, b):
+    inter = min(a["high"], b["high"]) - max(a["low"], b["low"])
+    return inter / max(1e-9, min(a["high"] - a["low"], b["high"] - b["low"]))
+merged = True
+while merged:
+    merged = False
+    for a in picked:
+        for b in picked:
+            if a is b or _share(a, b) < 0.25 or a["side"] != b["side"]:
+                continue
+            gap = max(tsec[a["i"]], tsec[b["i"]]) - min(tsec[a["last"]], tsec[b["last"]])
+            if gap > 2 * 3600 and not overlap_t(a, b):
+                continue
+            keep_band = a if a["touches"] >= b["touches"] else b
+            a.update(low=keep_band["low"], high=keep_band["high"], side=keep_band["side"],
+                     i=min(a["i"], b["i"]), last=max(a["last"], b["last"]), touches=a["touches"] + b["touches"],
+                     kinds=keep_band["kinds"], start=min(a["start"], b["start"]), end=max(a["end"], b["end"]))
+            picked.remove(b); merged = True
+            break
+        if merged:
+            break
+# Choppy-market cleanup (the user's 23 Nov deletions):
+#  - a support zone and a resistance zone almost touching (gap <= FLIP_GAP) and active together = ONE flip zone
+#  - otherwise, of two zones within CHOP_SEP points and active together, keep only the stronger (more touches)
+def _gap(a, b):
+    return max(a["low"], b["low"]) - min(a["high"], b["high"])
+
+
+def _boxes_meet(a, b):
+    """The two drawn boxes overlap in time (support box running into the resistance box = a flip)."""
+    return a["start"] <= b["end"] and b["start"] <= a["end"]
+changed = True
+while changed:
+    changed = False
+    for a in sorted(picked, key=lambda z: -z["touches"]):
+        for b in picked:
+            if a is b or not (near_t(a, b) or _boxes_meet(a, b)) or _gap(a, b) > CHOP_SEP:
+                continue
+            if a["side"] != b["side"] and _gap(a, b) <= FLIP_GAP:
+                a.update(low=min(a["low"], b["low"]), high=max(a["high"], b["high"]), i=min(a["i"], b["i"]),
+                         last=max(a["last"], b["last"]), touches=a["touches"] + b["touches"],
+                         start=min(a["start"], b["start"]), end=max(a["end"], b["end"]), kinds=["flip"])
+                if a["high"] - a["low"] > MAX_W * 1.1:   # keep the flip box no taller than ~MAX_W, centred on the meet
+                    mid = (a["low"] + a["high"]) / 2; a["low"], a["high"] = mid - MAX_W * 0.55, mid + MAX_W * 0.55
+            picked.remove(b); changed = True
+            break
+        if changed:
+            break
+# Boxes run on until price closes clearly through the zone (beyond it by MIN_W), at most EXTEND_H after the last touch.
+for z in picked:
+    stop = min(n - 1, z["last"] + int(EXTEND_H * 3600 / (tsec[1] - tsec[0])))
+    endj = stop
+    for j in range(z["last"] + 1, stop + 1):
+        if cl[j] > z["high"] + MIN_W and z["side"] == "resistance" or cl[j] < z["low"] - MIN_W and z["side"] == "support":
+            endj = j; break
+    endj = max(endj, min(n - 1, z["last"] + END_BARS))
+    z["end"] = day.time[endj].isoformat()
+# Big zones only (the user's 4 Dec deletions): of zones whose (final) boxes are active at the same time and lie
+# within BIG_SEP points of each other, keep the WIDER one. Kept anyway: the zone at the day's own high/low,
+# and a resistance sitting right on top of a support (the two edges of a bounce/range, not a duplicate).
+def _is_extreme(z):
+    return z["high"] >= dh - 5.0 * SCALE or z["low"] <= dl + 5.0 * SCALE
+def _edges(z, k):
+    lower, upper = (z, k) if z["low"] < k["low"] else (k, z)
+    return lower["side"] == "support" and upper["side"] == "resistance" and "flip" not in z["kinds"] + k["kinds"]
+kept = []
+for z in sorted(picked, key=lambda z: (-(z["high"] - z["low"]), -z["touches"])):
+    clash = [k for k in kept if _boxes_meet(z, k) and _gap(z, k) < BIG_SEP and not _edges(z, k)]
+    if clash and not (_is_extreme(z) and all(z["touches"] > k["touches"] for k in clash)):
+        print(f"  (dropped small {z['low']:.2f}-{z['high']:.2f}: near bigger {clash[0]['low']:.2f}-{clash[0]['high']:.2f})")
+        continue
+    kept.append(z)
+picked = kept
+picked.sort(key=lambda z: -z["low"])
+fmt =lambda s: (pd.Timestamp(s) + IST).strftime("%d %H:%M")
+for z in picked:
+    print(f'{z["low"]:.2f}-{z["high"]:.2f} w {z["high"]-z["low"]:.2f} {z["side"]:10} touches {z["touches"]} {z["kinds"]}  IST {fmt(z["start"])} -> {fmt(z["end"])}')
+json.dump({"atr": atr, "zones": picked}, open(OUT, "w"), indent=1)

@@ -1,4 +1,4 @@
-﻿"""Chart zones edited by the user.
+"""Chart zones edited by the user.
 
 The computed touch zones (zone_finder.py) are rebuilt from price on every refresh. This store keeps what the user
 did on the chart so it survives those rebuilds and restarts:
@@ -22,7 +22,8 @@ from typing import Any
 
 MAX_ZONES = 200
 MAX_WIDTH_FRACTION = 0.03  # a zone taller than this share of the price is a mistake (100 points on a 3,500 price)
-GROUPS = (None, "important")  # None: the user's own zones ("My zones"); "important": the "Important zones" overlay
+GROUPS = (None, "important")
+TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1")  # a zone with "tf" shows on that chart timeframe only  # None: the user's own zones ("My zones"); "important": the "Important zones" overlay
 OVERLAP_HIDE = 0.5        # a computed zone is hidden when this share of it lies inside a removed range
 _LOCK = threading.Lock()
 _DIR = Path("data")
@@ -116,6 +117,25 @@ def apply(op: dict[str, Any], user: str, symbol: str, price: float | None = None
                     "created_at": _now(), "updated_at": _now(), "by": user}
             if group:
                 zone["group"] = group
+            tf = op.get("tf") or None
+            if tf is not None:
+                if tf not in TIMEFRAMES:
+                    raise ValueError("tf must be one of: " + ", ".join(TIMEFRAMES))
+                zone["tf"] = tf
+            if op.get("side") in ("support", "resistance"):
+                zone["side"] = op["side"]
+            if op.get("source") == "algo":   # made by tools/swing_zones.py, now the user's to edit
+                zone["source"] = "algo"
+            if "color" in op:
+                color = str(op["color"]).strip()
+                if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                    raise ValueError("color must be a six-digit hex value")
+                zone["color"] = color.lower()
+            if "opacity" in op:
+                opacity = float(op["opacity"])
+                if not math.isfinite(opacity) or not 0 <= opacity <= 1:
+                    raise ValueError("opacity must be between 0 and 1")
+                zone["opacity"] = opacity
             data["zones"].append(zone)
         elif kind == "update":
             zone = next((z for z in data["zones"] if z["id"] == op.get("id")), None)

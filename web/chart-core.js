@@ -14,7 +14,7 @@
     ['Williams %R', 'pane'], ['Rate of Change', 'pane'], ['Momentum', 'pane'], ['On-Balance Volume', 'pane'], ['ADX', 'pane']
   ];
   const state = { tf: 'M5', type: 'Candles', chart: null, candle: null, raw: [], normalized: [], panes: [], studies: [], drawings: [], pending: null,
-    tool: 'cursor', magnet: false, locked: false, hidden: false, keepDrawing: false, selectedDrawing: null, selectedDrawingAnchor:null, selectedZoneId:null, selectedZoneAnchor:null, zoneDrag:null, dragDrawing: null, drawGesture:null, drawCursor:null, pathPreview:null, textEditor:null, showZones: true, showManualZones: true, showImportantZones: true, showObFvg: false, showLiquidity: false, showLevels: false, showEvents: true, showTradeMarkers:false, showOpenTrades:false,
+    tool: 'cursor', magnet: false, locked: false, hidden: false, keepDrawing: false, selectedDrawing: null, selectedDrawingAnchor:null, selectedZoneId:null, selectedZoneAnchor:null, zoneDrag:null, dragDrawing: null, drawGesture:null, drawCursor:null, pathPreview:null, textEditor:null, showZones: false, showManualZones: true, showImportantZones: true, showObFvg: false, showLiquidity: false, showLevels: false, showEvents: true, showTradeMarkers:false, showOpenTrades:false,
     structureCache: {}, zoneOverlayCache:null, obFvgOverlayCache:null, overlayFrame:0, drawingFrame:0, dataKey: '', lastUpdate: '', quoteLine: null, volume: null, resize: null, redoStack: [], sidePanel:null, alerts:[], tradeTab:'open', tradeQuery:'' };
   const timeFrom = s => Math.floor(Date.parse(s) / 1000);
   const istTime = t => new Date(Number(t) * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -33,7 +33,7 @@
       state.drawings.forEach((d, i) => { if (!d.id) d.id = `drawing-${Date.now()}-${i}`; });
       state.magnet = saved.magnet===true?1:Math.max(0,Math.min(2,Number(saved.magnet)||0)); state.keepDrawing = !!saved.keepDrawing;
       state.alerts=Array.isArray(saved.alerts)?saved.alerts:[];
-      if(saved.zoneDisplayVersion>=2&&typeof saved.showZones==='boolean')state.showZones=saved.showZones;
+      if(saved.zoneDisplayVersion>=4&&typeof saved.showZones==='boolean')state.showZones=saved.showZones;
       if(typeof saved.showManualZones==='boolean')state.showManualZones=saved.showManualZones;
       if(typeof saved.showImportantZones==='boolean')state.showImportantZones=saved.showImportantZones;
       if(saved.zoneDisplayVersion>=3&&typeof saved.showObFvg==='boolean')state.showObFvg=saved.showObFvg; [['showLiquidity','showLiquidity']].forEach(([key,field])=>{if(typeof saved[key]==='boolean')state[field]=saved[key];});
@@ -42,7 +42,7 @@
     } catch (_) { /* local chart preferences are optional */ }
   }
   function savePrefs() {
-    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:3,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
+    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:4,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
     catch (_) { /* browser storage may be disabled */ }
   }
   const layoutKey=()=>`tv-layouts:${window.tvInstrument||'CHART'}`;
@@ -170,7 +170,7 @@
   // A saved zone is drawn when it is not hidden and its overlay is on:
   // group "important" -> Important zones, otherwise -> My zones.
   function zoneShown(z) {
-    return !!z&&!z.hidden&&(z.group==='important'?state.showImportantZones:state.showManualZones);
+    return !!z&&!z.hidden&&(!z.tf||z.tf===state.tf)&&(z.group==='important'?state.showImportantZones:state.showManualZones);
   }
   function chartZoneGroups() {
     const payload=window.tvFinderPayload||{},edits=window.tvZoneEdits||{zones:[],removed:[]},removed=edits.removed||[];
@@ -226,9 +226,9 @@
   function cachedImportantChartZones() {
     const payload=window.tvFinderPayload,edits=window.tvZoneEdits,algo=window.tvAlgoZones,price=Number(window.tvData?.feed?.bid??payload?.price),instrument=window.tvInstrument;
     const cached=state.zoneOverlayCache;
-    const showAuto=state.showZones,showManual=state.showManualZones,showImportant=state.showImportantZones;
-    if(cached?.payload===payload&&cached?.edits===edits&&cached?.algo===algo&&cached?.price===price&&cached?.instrument===instrument&&cached?.showAuto===showAuto&&cached?.showManual===showManual&&cached?.showImportant===showImportant)return cached.zones;
-    const zones=importantChartZones(chartZoneGroups());state.zoneOverlayCache={payload,edits,algo,price,instrument,showAuto,showManual,showImportant,zones};return zones;
+    const tf=state.tf,showAuto=state.showZones,showManual=state.showManualZones,showImportant=state.showImportantZones;
+    if(cached?.payload===payload&&cached?.edits===edits&&cached?.algo===algo&&cached?.price===price&&cached?.instrument===instrument&&cached?.tf===tf&&cached?.showAuto===showAuto&&cached?.showManual===showManual&&cached?.showImportant===showImportant)return cached.zones;
+    const zones=importantChartZones(chartZoneGroups());state.zoneOverlayCache={payload,edits,algo,price,instrument,tf,showAuto,showManual,showImportant,zones};return zones;
   }
   // Left and right edge of a saved zone in seconds, using the live drag values while an edge is dragged.
   function zoneSpan(z,drag) {
@@ -793,7 +793,7 @@
   function paintObjectTree() {
     const tree = $('#tv-object-tree-list'); if (!tree) return;
     const drawings=state.drawings.map((d,i)=>`<div class="tv-object-row${state.selectedDrawing===d.id?' active':''}" data-object-row="${i}"><button class="tv-object-name" data-object-select="${i}" title="Select ${esc(d.tool)} drawing"><span class="tv-object-swatch" style="--object-color:${esc(d.color||'#2962ff')}"></span>${esc((d.name||d.tool||'Drawing').replace(/^./,x=>x.toUpperCase()))}${d.text?` · ${esc(d.text)}`:''}</button><button data-object-style="${i}" title="Drawing properties" aria-label="Drawing properties"><img src="vendor/chart-icons/settings.svg" alt=""></button><button data-object-hide="${i}" title="${d.hidden?'Show':'Hide'} drawing" aria-label="${d.hidden?'Show':'Hide'} drawing"><img src="vendor/chart-icons/eye.svg" alt=""></button><button data-object-delete="${i}" title="Delete drawing" aria-label="Delete drawing"><img src="vendor/chart-icons/trash.svg" alt=""></button></div>`).join('');
-    const zones=(window.tvZoneEdits?.zones||[]).map(z=>`<div class="tv-object-row${state.selectedZoneId===z.id?' active':''}${z.hidden?' muted':''}" data-zone-row="${esc(z.id)}"><button class="tv-object-name" data-zone-select="${esc(z.id)}" title="Select your zone"><span class="tv-object-swatch" style="--object-color:${esc(z.color||'#e0b83f')}"></span>Your zone · ${Number(z.low).toFixed(2)}–${Number(z.high).toFixed(2)}</button><button data-zone-lock="${esc(z.id)}" title="${z.locked?'Unlock':'Lock'} zone" aria-label="${z.locked?'Unlock':'Lock'} zone"><img src="vendor/chart-icons/lock.svg" alt=""></button><button data-zone-hide="${esc(z.id)}" title="${z.hidden?'Show':'Hide'} zone" aria-label="${z.hidden?'Show':'Hide'} zone"><img src="vendor/chart-icons/eye.svg" alt=""></button><button data-zone-delete="${esc(z.id)}" title="Delete zone" aria-label="Delete zone"><img src="vendor/chart-icons/trash.svg" alt=""></button></div>`).join('');
+    const zones=(window.tvZoneEdits?.zones||[]).map(z=>`<div class="tv-object-row${state.selectedZoneId===z.id?' active':''}${z.hidden?' muted':''}" data-zone-row="${esc(z.id)}"><button class="tv-object-name" data-zone-select="${esc(z.id)}" title="Select your zone"><span class="tv-object-swatch" style="--object-color:${esc(z.color||'#e0b83f')}"></span>${z.source==='algo'?'Algo zone':'Your zone'}${z.tf?' '+esc(z.tf):''} · ${Number(z.low).toFixed(2)}–${Number(z.high).toFixed(2)}</button><button data-zone-lock="${esc(z.id)}" title="${z.locked?'Unlock':'Lock'} zone" aria-label="${z.locked?'Unlock':'Lock'} zone"><img src="vendor/chart-icons/lock.svg" alt=""></button><button data-zone-hide="${esc(z.id)}" title="${z.hidden?'Show':'Hide'} zone" aria-label="${z.hidden?'Show':'Hide'} zone"><img src="vendor/chart-icons/eye.svg" alt=""></button><button data-zone-delete="${esc(z.id)}" title="Delete zone" aria-label="Delete zone"><img src="vendor/chart-icons/trash.svg" alt=""></button></div>`).join('');
     tree.innerHTML=`${drawings?'<h4 class="tv-object-section-title">Drawings</h4>'+drawings:''}${zones?'<h4 class="tv-object-section-title">Your zones</h4>'+zones:''}${drawings||zones?'':'<p class="tv-object-empty">No drawings or zones yet</p>'}`;
     $$('[data-object-select]',tree).forEach(b=>b.addEventListener('click',()=>{const d=state.drawings[Number(b.dataset.objectSelect)];state.selectedZoneId=null;state.selectedZoneAnchor=null;state.selectedDrawing=d?.id||null;state.selectedDrawingAnchor=null;paintObjectTree();drawOverlays();}));
     $$('[data-object-style]',tree).forEach(b=>b.addEventListener('click',()=>configureDrawing(state.drawings[Number(b.dataset.objectStyle)])));
@@ -859,7 +859,7 @@
     popup.querySelector('[data-selected-hide]').addEventListener('click',()=>{const d=selectedDrawing(),z=selectedZone();if(d){pushUndoSnapshot();d.hidden=!d.hidden;savePrefs();paintObjectTree();drawOverlays();}else if(z)persistZone({hidden:!z.hidden});});
     const deleteTarget=()=>{const z=selectedZone();if(z){if(window.confirm(`Delete your zone ${Number(z.low).toFixed(2)}–${Number(z.high).toFixed(2)}?`)){window.tvSaveZoneEdit?.({op:'delete',id:z.id}).then(()=>{state.selectedZoneId=null;state.selectedZoneAnchor=null;paintObjectTree();drawOverlays();});}}else removeSelectedDrawing();};
     popup.querySelector('[data-selected-delete]').addEventListener('click',deleteTarget);
-    popup.querySelector('[data-selected-duplicate]').addEventListener('click',async()=>{const d=selectedDrawing(),z=selectedZone();if(d){const duplicate=cloneDrawings([d])[0];delete duplicate.id;duplicate.name=duplicate.name?`${duplicate.name} copy`:undefined;saveDrawing(duplicate);}else if(z){const result=await window.tvSaveZoneEdit?.({op:'add',low:z.low,high:z.high,start_time:z.start_time,end_time:z.end_time});const copy=(result?.zones||[]).at(-1);if(copy){state.selectedZoneId=copy.id;state.selectedZoneAnchor=null;paintObjectTree();drawOverlays();}}popup.querySelector('[data-selected-menu]').hidden=true;});
+    popup.querySelector('[data-selected-duplicate]').addEventListener('click',async()=>{const d=selectedDrawing(),z=selectedZone();if(d){const duplicate=cloneDrawings([d])[0];delete duplicate.id;duplicate.name=duplicate.name?`${duplicate.name} copy`:undefined;saveDrawing(duplicate);}else if(z){const result=await window.tvSaveZoneEdit?.({op:'add',low:z.low,high:z.high,start_time:z.start_time,end_time:z.end_time,...(z.tf?{tf:z.tf}:{}),...(z.side?{side:z.side}:{}),...(z.color?{color:z.color}:{}),...(z.opacity!=null?{opacity:z.opacity}:{})});const copy=(result?.zones||[]).at(-1);if(copy){state.selectedZoneId=copy.id;state.selectedZoneAnchor=null;paintObjectTree();drawOverlays();}}popup.querySelector('[data-selected-menu]').hidden=true;});
     popup.querySelector('[data-selected-front]').addEventListener('click',()=>reorderSelectedDrawing(true));popup.querySelector('[data-selected-back]').addEventListener('click',()=>reorderSelectedDrawing(false));
     popup.querySelector('[data-selected-extend-left]').addEventListener('click',()=>toggleSelectedDrawing('extendLeft'));
     popup.querySelector('[data-selected-extend-right]').addEventListener('click',()=>toggleSelectedDrawing('extendRight'));

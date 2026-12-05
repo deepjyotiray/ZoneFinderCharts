@@ -14,7 +14,7 @@
     ['Williams %R', 'pane'], ['Rate of Change', 'pane'], ['Momentum', 'pane'], ['On-Balance Volume', 'pane'], ['ADX', 'pane']
   ];
   const state = { tf: 'M5', type: 'Candles', chart: null, candle: null, raw: [], normalized: [], panes: [], studies: [], drawings: [], pending: null,
-    tool: 'cursor', magnet: false, locked: false, hidden: false, keepDrawing: false, selectedDrawing: null, selectedDrawingAnchor:null, selectedZoneId:null, selectedZoneAnchor:null, zoneDrag:null, dragDrawing: null, drawGesture:null, drawCursor:null, pathPreview:null, textEditor:null, showZones: true, showManualZones: true, showImportantZones: true, showObFvg: true, showLiquidity: false, showLevels: false, showEvents: true, showTradeMarkers:false, showOpenTrades:false,
+    tool: 'cursor', magnet: false, locked: false, hidden: false, keepDrawing: false, selectedDrawing: null, selectedDrawingAnchor:null, selectedZoneId:null, selectedZoneAnchor:null, zoneDrag:null, dragDrawing: null, drawGesture:null, drawCursor:null, pathPreview:null, textEditor:null, showZones: true, showManualZones: true, showImportantZones: true, showObFvg: false, showLiquidity: false, showLevels: false, showEvents: true, showTradeMarkers:false, showOpenTrades:false,
     structureCache: {}, zoneOverlayCache:null, obFvgOverlayCache:null, overlayFrame:0, drawingFrame:0, dataKey: '', lastUpdate: '', quoteLine: null, volume: null, resize: null, redoStack: [], sidePanel:null, alerts:[], tradeTab:'open', tradeQuery:'' };
   const timeFrom = s => Math.floor(Date.parse(s) / 1000);
   const istTime = t => new Date(Number(t) * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -33,16 +33,16 @@
       state.drawings.forEach((d, i) => { if (!d.id) d.id = `drawing-${Date.now()}-${i}`; });
       state.magnet = saved.magnet===true?1:Math.max(0,Math.min(2,Number(saved.magnet)||0)); state.keepDrawing = !!saved.keepDrawing;
       state.alerts=Array.isArray(saved.alerts)?saved.alerts:[];
-      if(saved.zoneDisplayVersion===2&&typeof saved.showZones==='boolean')state.showZones=saved.showZones;
+      if(saved.zoneDisplayVersion>=2&&typeof saved.showZones==='boolean')state.showZones=saved.showZones;
       if(typeof saved.showManualZones==='boolean')state.showManualZones=saved.showManualZones;
       if(typeof saved.showImportantZones==='boolean')state.showImportantZones=saved.showImportantZones;
-      [['showObFvg','showObFvg'],['showLiquidity','showLiquidity'],['showLiquidity','showLiquidity']].forEach(([key,field])=>{if(typeof saved[key]==='boolean')state[field]=saved[key];});
+      if(saved.zoneDisplayVersion>=3&&typeof saved.showObFvg==='boolean')state.showObFvg=saved.showObFvg; [['showLiquidity','showLiquidity']].forEach(([key,field])=>{if(typeof saved[key]==='boolean')state[field]=saved[key];});
       if(typeof saved.showTradeMarkers==='boolean')state.showTradeMarkers=saved.showTradeMarkers;
       if(typeof saved.showOpenTrades==='boolean')state.showOpenTrades=saved.showOpenTrades;
     } catch (_) { /* local chart preferences are optional */ }
   }
   function savePrefs() {
-    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:2,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
+    try { localStorage.setItem(storeKey(), JSON.stringify({ tf: state.tf, type: state.type, studies: state.studies.map(({name,color,length,smooth,mult})=>({name,color,length,smooth,mult})), drawings: state.drawings, magnet: state.magnet, keepDrawing: state.keepDrawing, alerts:state.alerts,zoneDisplayVersion:3,showZones:state.showZones,showManualZones:state.showManualZones,showImportantZones:state.showImportantZones,showObFvg:state.showObFvg,showLiquidity:state.showLiquidity,showLevels:state.showLevels,showEvents:state.showEvents,showTradeMarkers:state.showTradeMarkers,showOpenTrades:state.showOpenTrades })); }
     catch (_) { /* browser storage may be disabled */ }
   }
   const layoutKey=()=>`tv-layouts:${window.tvInstrument||'CHART'}`;

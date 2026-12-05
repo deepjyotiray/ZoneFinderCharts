@@ -177,7 +177,8 @@
     const share=(a,b)=>Math.max(0,Math.min(Number(a.high),Number(b.high))-Math.max(Number(a.low),Number(b.low)))/Math.max(Number(a.high)-Number(a.low),Number(b.high)-Number(b.low),1e-9);
     const sources=[],counted=Object.fromEntries((payload.manual||[]).map(z=>[z.id,z]));
     (edits.zones||[]).filter(zoneShown).forEach(z=>sources.push({...z,...(counted[z.id]?{touches:counted[z.id].touches,first_touch:counted[z.id].first_touch}:{}),first_touch:z.start_time||counted[z.id]?.first_touch,kind:'manual',tf:'yours'}));
-    if(state.showZones)for(const tf of ['D1','H4','H1','M15','M5'])for(const z of payload.timeframes?.[tf]?.zones||[])if(!removed.some(x=>share(z,x)>=.5))sources.push({...z,tf});
+    // M15 auto zones are not drawn (the user, 5 Dec: delete the 15-min zones); their M15 levels come from tools/swing_zones.py
+    if(state.showZones)for(const tf of ['D1','H4','H1','M5'])for(const z of payload.timeframes?.[tf]?.zones||[])if(!removed.some(x=>share(z,x)>=.5))sources.push({...z,tf});
     const rank={D1:0,H4:1,H1:2,M15:3,M5:4,yours:-1},groups=[];
     const related=(a,b)=>{const overlap=Math.min(a.high,b.high)-Math.max(a.low,b.low),narrow=Math.max(.25,Math.min(a.high-a.low,b.high-b.low)),gap=Math.max(0,Math.max(a.low,b.low)-Math.min(a.high,b.high));return overlap/narrow>=.35||gap<=Math.max(.35,narrow*.12);};
     const refresh=g=>{
@@ -213,9 +214,7 @@
     // User-drawn zones are explicit chart annotations. Always include them;
     // the shortlist applies only to the automatically detected structure zones.
     const manual=groups.filter(z=>z.kind==='manual');
-    // M15 zones (scanned since 1 Nov) are all shown too, not just the few nearest price.
-    const m15=groups.filter(z=>z.kind!=='manual'&&z.timeframes.includes('M15')&&!selected.includes(z));
-    return [...manual,...selected.filter(z=>z.kind!=='manual'),...m15];
+    return [...manual,...selected.filter(z=>z.kind!=='manual')];
   }
   function cachedImportantChartZones() {
     const payload=window.tvFinderPayload,edits=window.tvZoneEdits,price=Number(window.tvData?.feed?.bid??payload?.price),instrument=window.tvInstrument;

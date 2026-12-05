@@ -151,6 +151,13 @@ def apply(op: dict[str, Any], user: str, symbol: str, price: float | None = None
                 if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
                     raise ValueError("color must be a six-digit hex value")
                 zone["color"] = color.lower()
+            if "tf" in op:   # null: show on every timeframe
+                if op["tf"] is not None and op["tf"] not in TIMEFRAMES:
+                    raise ValueError("tf must be one of: " + ", ".join(TIMEFRAMES))
+                if op["tf"] is None:
+                    zone.pop("tf", None)
+                else:
+                    zone["tf"] = op["tf"]
             for flag in ("locked", "hidden"):
                 if flag in op:
                     if not isinstance(op[flag], bool):

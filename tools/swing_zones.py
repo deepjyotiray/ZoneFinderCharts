@@ -328,8 +328,9 @@ def meet(z):
             if brk is None:
                 continue
             f = [j for j in first if j < brk]; s2 = [j for j in second if j > brk]
-            if len(f) >= FLIP_R and len(s2) >= FLIP_S and (best is None or len(f) + len(s2) > best[0]):
-                best = (len(f) + len(s2), f if up else s2, s2 if up else f)
+            sc = (min(len(f), len(s2)), len(f) + len(s2))   # the 24 Nov edit: a clean 6-lows / 4-highs flip wins
+            if len(f) >= FLIP_R and len(s2) >= FLIP_S and (best is None or sc > best[0]):
+                best = (sc, f if up else s2, s2 if up else f)
     return best
 for z in picked:
     m = meet(z)
@@ -351,15 +352,71 @@ for z in picked:
     z.update(low=round(lo, 2), high=round(hi, 2), i=min(z["i"], R[0], S[0]), last=max(z["last"], R[-1], S[-1]))
     if "flip" not in z["kinds"]:
         z["kinds"] = z["kinds"] + ["flip"]
-# Boxes run on until price closes clearly through the zone (beyond it by MIN_W), at most EXTEND_H after the last touch.
+# Clean flips anywhere in the session (the user's 24 Nov edit: support 3560-3562.5 - six lows held, price broke down,
+# four highs came back to it - where the finder had no zone). Scan every MAX_W band over the session's prices; a band
+# with >= FLIP_MIN touches on EACH side around a breakout becomes a flip zone, if no zone already sits there.
+FLIP_MIN = 3
+def flip_at(L, a, b):
+    top = L + MAX_W
+    R = [j for j in lh1 if a <= j <= b and L <= h[j] <= top and bh[j] <= top]
+    S = [j for j in ll1 if a <= j <= b and L <= l[j] <= top and bl[j] >= L]
+    best = None
+    for first, second, up in ((R, S, True), (S, R, False)):
+        if not first or not second:
+            continue
+        brk = next((j for j in range(first[0] + 1, b + 1) if (cl[j] > top + MIN_W if up else cl[j] < L - MIN_W)), None)
+        if brk is None or not (day0 <= first[0] < dayN):
+            continue
+        f = [j for j in first if j < brk]; s2 = [j for j in second if j > brk]
+        sc = (min(len(f), len(s2)), len(f) + len(s2))
+        if sc[0] >= FLIP_MIN and (best is None or sc > best[0]):
+            best = (sc, f if up else s2, s2 if up else f, "support" if up else "resistance")
+    return best
+fa, fb = max(0, day0 - MAIN), min(n - 1, dayN + int(EXTEND_H * 3600 / (tsec[1] - tsec[0])))
+cands = []
+for L in np.arange(float(l[day0:dayN].min()), float(h[day0:dayN].max()), 0.25):
+    m = flip_at(L, fa, fb)
+    if m:
+        cands.append((m[0], L, m))
+for sc, L, (_, R, S, side) in sorted(cands, key=lambda c: c[0], reverse=True):
+    lo = float(np.percentile([l[j] for j in S], 10))
+    hi = max(float(np.mean([h[j] for j in R])), float(np.percentile([bl[j] for j in S], 25)))
+    lo, hi = min(lo, hi), max(lo, hi)
+    if hi - lo < MIN_W:
+        mid = (lo + hi) / 2; lo, hi = mid - MIN_W / 2, mid + MIN_W / 2
+    if hi - lo > MAX_W:
+        mid = (lo + hi) / 2; lo, hi = mid - MAX_W / 2, mid + MAX_W / 2
+    i0, last = min(R + S), max(R + S)
+    if any(lo <= p["high"] + MIN_W and hi >= p["low"] - MIN_W and i0 <= p["last"] and last >= p["i"] for p in picked):
+        continue
+    print(f"  (clean flip {lo:.2f}-{hi:.2f}: {len(R)} highs, {len(S)} lows)")
+    picked.append({"low": round(lo, 2), "high": round(hi, 2), "side": side, "i": i0, "last": last,
+                   "touches": len(R) + len(S), "kinds": ["flip", "clean"], "start": day.time[max(0, i0 - 1)].isoformat(),
+                   "end": day.time[min(n - 1, last + END_BARS)].isoformat()})
+# Box ends (the user's 12-16 Nov M15 edits: 3871-3873 run on from 14 Nov 01:00 to the Monday retests, 16 Nov 13:15):
+# a box keeps running while price keeps coming back into it - each return within GAP_H of trading time of the
+# previous one, at most EXT_H of trading time - and ends END_H after the last return. Read from all candles
+# (weekends have no bars, so a Friday zone runs on into Monday's retests).
+GAP_H, EXT_H, END_H = 8.0, 72.0, 2.0
+bar_s = float(df.t.iloc[1] - df.t.iloc[0]) if len(df) > 1 else 900.0
+gap_b, ext_b, end_b = (int(x * 3600 / bar_s) for x in (GAP_H, EXT_H, END_H))
+DH, DL, DT = df.high.to_numpy(float), df.low.to_numpy(float), df.time
+kpos = {t: k for k, t in enumerate(DT)}
 for z in picked:
-    stop = min(n - 1, z["last"] + int(EXTEND_H * 3600 / (tsec[1] - tsec[0])))
-    endj = stop
+    k0 = kpos[day.time[z["last"]]]
+    last_ov = k0
+    for k in range(k0 + 1, min(len(df), k0 + ext_b + 1)):
+        if DL[k] <= z["high"] and DH[k] >= z["low"]:
+            last_ov = k
+        elif k - last_ov > gap_b:
+            break
+    # ... or, if later, where price first closed clearly through it (the earlier rule), at least END_BARS after the last touch
+    stop = min(n - 1, z["last"] + int(EXTEND_H * 3600 / bar_s)); endj = stop
     for j in range(z["last"] + 1, stop + 1):
         if cl[j] > z["high"] + MIN_W and z["side"] == "resistance" or cl[j] < z["low"] - MIN_W and z["side"] == "support":
             endj = j; break
     endj = max(endj, min(n - 1, z["last"] + END_BARS))
-    z["end"] = day.time[endj].isoformat()
+    z["end"] = max(DT[min(len(df) - 1, last_ov + end_b)], day.time[endj]).isoformat()
 # Big zones only (the user's 4 Dec deletions): of zones whose (final) boxes are active at the same time and lie
 # within BIG_SEP points of each other, keep the WIDER one. Kept anyway: the zone at the day's own high/low,
 # and a resistance sitting right on top of a support (the two edges of a bounce/range, not a duplicate).
@@ -412,7 +469,8 @@ for z in picked:
     turns = [size for j, p, t, size in zz if j <= b and z["low"] - MAX_W <= p <= z["high"] + MAX_W]
     z["react"] = max(turns) if turns else 0.0
 big = []
-for z in ([] if "--all" in sys.argv else sorted(picked, key=lambda z: (-z["react"], -z["touches"]))):
+# a clean flip (>= FLIP_MIN touches each side) wins over a nearby zone: the user kept 3560-3562.5 over 3552-3555.5
+for z in ([] if "--all" in sys.argv else sorted(picked, key=lambda z: ("clean" not in z["kinds"], -z["react"], -z["touches"]))):
     why = None
     if z["react"] <= 0:
         why = "no major turn"
@@ -426,9 +484,21 @@ for z in ([] if "--all" in sys.argv else sorted(picked, key=lambda z: (-z["react
     big.append(z)
 picked = picked if "--all" in sys.argv else big   # --all: every zone, as before 5 Dec
 picked.sort(key=lambda z: -z["low"])
-if NY:   # boxes are drawn from the session open, not from an earlier first swing
-    for z in picked:
-        z["start"] = max(pd.Timestamp(z["start"]), start).isoformat()
+# Box starts (the user's 13 Nov / 25 Nov edits: 3904.8 back to 03:15, 3535.2 back to 02:45, before the session):
+# the box starts at the EARLIEST swing high/low (TOUCH candles each side) at the zone's price within BACK_H before it.
+BACK_H = 18.0   # real hours (not bars: no reaching across a weekend)
+for z in picked:
+    k1 = kpos[pd.Timestamp(z["start"])] if pd.Timestamp(z["start"]) in kpos else None
+    if k1 is None:
+        continue
+    t0 = pd.Timestamp(z["start"]) - pd.Timedelta(hours=BACK_H)
+    for k in range(max(TOUCH, k1 - int(BACK_H * 3600 / bar_s)), k1):
+        if DT[k] < t0:
+            continue
+        hi_sw = DH[k] >= DH[k - TOUCH:k + TOUCH + 1].max() and z["low"] - tol <= DH[k] <= z["high"] + tol
+        lo_sw = DL[k] <= DL[k - TOUCH:k + TOUCH + 1].min() and z["low"] - tol <= DL[k] <= z["high"] + tol
+        if hi_sw or lo_sw:
+            z["start"] = DT[k].isoformat(); break
 fmt =lambda s: (pd.Timestamp(s) + IST).strftime("%d %H:%M")
 for z in picked:
     print(f'{z["low"]:.2f}-{z["high"]:.2f} w {z["high"]-z["low"]:.2f} {z["side"]:10} touches {z["touches"]} {z["kinds"]} turn {z["react"]:.0f}  IST {fmt(z["start"])} -> {fmt(z["end"])}')

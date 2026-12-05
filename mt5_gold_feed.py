@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 import MetaTrader5 as mt5
 
 CHART_SYMBOL = "XAUUSD"
-HISTORY = {"M1": 3000, "M5": 3000, "M15": 3500, "M30": 1500, "H1": 1500,
+HISTORY = {"M1": 3000, "M5": 9000, "M15": 3500, "M30": 1500, "H1": 1500,
            "H4": 600, "D1": 400, "W1": 260, "MN1": 120}
 
 

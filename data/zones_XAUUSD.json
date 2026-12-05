@@ -84,6 +84,34 @@
       "tf": "M15",
       "side": "resistance",
       "source": "algo"
+    },
+    {
+      "id": "c3ba257f846a",
+      "low": 3653.53,
+      "high": 3655.21,
+      "start_time": "2026-11-30T11:00:00+00:00",
+      "end_time": "2026-11-30T16:30:00+00:00",
+      "color": "#e0b83f",
+      "opacity": 0.16,
+      "locked": false,
+      "hidden": false,
+      "created_at": "2026-12-05T19:29:32+00:00",
+      "updated_at": "2026-12-05T19:29:32+00:00",
+      "by": "web"
+    },
+    {
+      "id": "187e0b29a1b1",
+      "low": 3642.2,
+      "high": 3645.09,
+      "start_time": "2026-11-30T14:45:00+00:00",
+      "end_time": "2026-11-30T21:30:00+00:00",
+      "color": "#e0b83f",
+      "opacity": 0.16,
+      "locked": false,
+      "hidden": false,
+      "created_at": "2026-12-05T19:29:44+00:00",
+      "updated_at": "2026-12-05T19:29:44+00:00",
+      "by": "web"
     }
   ],
   "removed": []

@@ -23,6 +23,8 @@ WSCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.2, "H1": 1.6, "H4": 1.85}.get(TF, 1.0)
 SCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.4, "H1": 2.0, "H4": 4.0}.get(TF, 1.0)
 MAX_W, MIN_W, AWAY = 3.6 * WSCALE, 1.1 * SCALE, 3.0 * SCALE
 SIDE = 2
+SPREAD = 2.0 * SCALE        # wick tips this close: the top is their average
+GAP = 1.0 * SCALE           # a wick this close under a body still rejects at that body
 MAX_GAP_H = 12.0          # the two rejections must come within this many hours
 END_BARS = {"M5": 18, "M15": 16, "M30": 8, "H1": 4}.get(TF, 4)
 IST = pd.Timedelta(hours=5, minutes=30)
@@ -45,15 +47,23 @@ for a_i, a in enumerate(swings):
             break
         if not (start <= df.time[b] < end):
             continue
-        if max(hi[a + 1:b]) > max(hi[a], hi[b]):      # a higher high in between: not the same level
-            continue
         if min(hi[a], hi[b]) - min(lo[a + 1:b]) < AWAY: # price must leave the level between the rejections
             continue
         bottom, cap = max(top[a], top[b]), min(hi[a], hi[b])
-        if not (bottom <= cap and min(hi[a], hi[b]) - max(top[a], top[b]) <= MAX_W and
-                abs(hi[a] - hi[b]) <= MAX_W + (hi[a] - top[a])):
+        if bottom <= cap:
+            # the wicks overlap above the bodies: top = average of the two wick tips, or the lower tip when the
+            # other one sticks out (the user's 30 Nov 3642.20-3645.09 vs 1 Dec 3621.82-3624.25)
+            if abs(hi[a] - hi[b]) > MAX_W + (hi[a] - top[a]):
+                continue
+            z_lo = bottom
+            z_hi = (hi[a] + hi[b]) / 2 if abs(hi[a] - hi[b]) <= SPREAD else cap
+            z_hi = min(z_hi, z_lo + MAX_W)
+        elif bottom - cap <= GAP:
+            # a later wick stops just under an earlier swing's body (the user's 30 Nov 3653.53-3655.21):
+            # the zone joins that wick tip to the body
+            z_lo, z_hi = cap, bottom
+        else:
             continue
-        z_lo, z_hi = bottom, min(cap, bottom + MAX_W)
         if z_hi - z_lo < MIN_W:
             z_lo = z_hi - MIN_W
         e = min(b + END_BARS, len(df) - 1)

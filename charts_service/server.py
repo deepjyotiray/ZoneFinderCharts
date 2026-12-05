@@ -62,6 +62,7 @@ def cached(key: tuple, ttl: float, producer) -> bytes:
 # Algo zones: chart timeframe -> the timeframe the finder runs on, and how many days back it reads.
 ALGO_TF = {"M1": "M5", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1", "H4": "H4"}
 ALGO_DAYS = {"M5": 5, "M15": 10, "M30": 20, "H1": 30, "H4": 60}
+ALGO_DATES = ("2026-12-02", "2026-12-02")   # the user, 6 Dec: "resistance zones only on 2 Dec"; None = last ALGO_DAYS
 ALGO_SIDES = {"resistance"}   # the user, 6 Dec: "only make resistance" - add "support" to bring support zones back
 FINDER = Path(__file__).resolve().parent.parent / "tools" / "swing_zones.py"
 _algo_locks: dict[tuple, threading.Lock] = {}
@@ -80,6 +81,8 @@ def algo_zone_payload(symbol: str, tf: str, last_t: int) -> dict:
     with lock:
         end = (datetime.fromtimestamp(last_t, timezone.utc) + timedelta(hours=5, minutes=30)).date()
         start = end - timedelta(days=ALGO_DAYS[tf] - 1)
+        if ALGO_DATES:   # a fixed IST date range instead of the rolling window
+            start, end = (datetime.fromisoformat(d).date() for d in ALGO_DATES)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "zones.json"
             run = subprocess.run([sys.executable, str(FINDER), start.isoformat(), tf, str(out), end.isoformat()],

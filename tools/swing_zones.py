@@ -302,6 +302,55 @@ def snap_support(z):
 for z in picked:
     if z["side"] == "support" and z["kinds"][0] in ("shelf", "flip"):
         snap_support(z)
+# Flip zones where support and resistance MEET (the user's 30 Nov / 2 Dec M15 edits: 3629-3630 moved to 3623.8-3626.6,
+# 3663.9-3665.4 moved to 3660.1-3663.1, both run on through the retests). Near each zone, find the MAX_W-tall band
+# where highs rejected (body below the band top) and, later, lows held (body above the band bottom) -
+# or the other way round. The zone becomes that band: from the support lows (20th percentile) to the resistance
+# highs (average), and runs to the last touch on either side.
+FLIP_R, FLIP_S = 1, 2   # touches needed on the first side and on the side that took over
+# a touch: a local high/low (1 candle each side) or a long rejection wick (>= 0.4 ATR)
+lh1 = [j for j in range(n) if h[j] >= h[max(0, j - 1):j + 2].max() or h[j] - bh[j] >= 0.4 * atr]
+ll1 = [j for j in range(n) if l[j] <= l[max(0, j - 1):j + 2].min() or bl[j] - l[j] >= 0.4 * atr]
+def meet(z):
+    """A flip: touches on one side, then a CLOSE clearly through the band (breakout), then touches on the other side."""
+    a, b = max(0, z["i"] - MAIN), min(n - 1, z["last"] + int(EXTEND_H * 3600 / (tsec[1] - tsec[0])))
+    best = None
+    for L in np.arange(z["low"] - 2 * MAX_W, z["high"] + 0.01, 0.25):
+        top = L + MAX_W
+        R = [j for j in lh1 if a <= j <= b and L <= h[j] <= top and bh[j] <= top]
+        S = [j for j in ll1 if a <= j <= b and L <= l[j] <= top and bl[j] >= L]
+        for first, second, up in ((R, S, True), (S, R, False)):
+            if not first or len(second) < FLIP_S:
+                continue
+            # the breakout: after the first side's first touch, a close beyond the band on the far side
+            k0 = first[0]
+            brk = next((j for j in range(k0 + 1, b + 1) if (cl[j] > top + MIN_W if up else cl[j] < L - MIN_W)), None)
+            if brk is None:
+                continue
+            f = [j for j in first if j < brk]; s2 = [j for j in second if j > brk]
+            if len(f) >= FLIP_R and len(s2) >= FLIP_S and (best is None or len(f) + len(s2) > best[0]):
+                best = (len(f) + len(s2), f if up else s2, s2 if up else f)
+    return best
+for z in picked:
+    m = meet(z)
+    if not m:
+        continue
+    _, R, S = m
+    # bottom: where the lows reached (10th percentile); top: the resistance highs, or up to the support
+    # candles' bodies if those sit higher (the user's 30 Nov box ran from 3623.8 up to the bodies at 3626.6)
+    lo = float(np.percentile([l[j] for j in S], 10))
+    hi = max(float(np.mean([h[j] for j in R])), float(np.percentile([bl[j] for j in S], 25)))
+    lo, hi = min(lo, hi), max(lo, hi)
+    if hi - lo < MIN_W:
+        mid = (lo + hi) / 2; lo, hi = mid - MIN_W / 2, mid + MIN_W / 2
+    if hi - lo > MAX_W:
+        mid = (lo + hi) / 2; lo, hi = mid - MAX_W / 2, mid + MAX_W / 2
+    if hi < z["low"] - MAX_W or lo > z["high"] + MAX_W:   # a flip band that far away is another level, not this zone
+        continue
+    print(f"  (meet {z['low']:.2f}-{z['high']:.2f} -> {lo:.2f}-{hi:.2f}: {len(R)} highs, {len(S)} lows)")
+    z.update(low=round(lo, 2), high=round(hi, 2), i=min(z["i"], R[0], S[0]), last=max(z["last"], R[-1], S[-1]))
+    if "flip" not in z["kinds"]:
+        z["kinds"] = z["kinds"] + ["flip"]
 # Boxes run on until price closes clearly through the zone (beyond it by MIN_W), at most EXTEND_H after the last touch.
 for z in picked:
     stop = min(n - 1, z["last"] + int(EXTEND_H * 3600 / (tsec[1] - tsec[0])))
@@ -319,9 +368,9 @@ def _is_extreme(z):
 def _edges(z, k):
     lower, upper = (z, k) if z["low"] < k["low"] else (k, z)
     return lower["side"] == "support" and upper["side"] == "resistance" and "flip" not in z["kinds"] + k["kinds"]
-kept = []
-for z in sorted(picked, key=lambda z: (-(z["high"] - z["low"]), -z["touches"])):
-    clash = [k for k in kept if _boxes_meet(z, k) and _gap(z, k) < BIG_SEP and not _edges(z, k)]
+kept = []   # (without --all the big-zone filter below decides between close zones, by the size of their turn)
+for z in (sorted(picked, key=lambda z: (-(z["high"] - z["low"]), -z["touches"])) if "--all" in sys.argv else picked):
+    clash = [k for k in kept if _boxes_meet(z, k) and _gap(z, k) < BIG_SEP and not _edges(z, k)] if "--all" in sys.argv else []
     if clash and not (_is_extreme(z) and all(z["touches"] > k["touches"] for k in clash)):
         print(f"  (dropped small {z['low']:.2f}-{z['high']:.2f}: near bigger {clash[0]['low']:.2f}-{clash[0]['high']:.2f})")
         continue

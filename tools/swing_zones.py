@@ -3,7 +3,7 @@
      (not the single longest wick).
   2. The zone counts only if price leaves it and a LATER swing (high or low) touches it again.
   3. The box runs from the first swing to the last swing that touched it.
-Day = IST calendar day. Usage: swing_zones.py YYYY-MM-DD TF OUT.json [END-DATE] [--ny|--london] [--all] [--zz]
+Day = IST calendar day. Usage: swing_zones.py YYYY-MM-DD TF OUT.json [END-DATE] [--ny|--london|--lnny] [--all] [--zz]
   --ny   New York session only   --london  London session only   --all  keep small/choppy zones too   --zz  print the major turns
 """
 import sys, sqlite3, json
@@ -15,8 +15,10 @@ from charts_service.zone_finder import _rejection_band, _atr
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 # session only (DST-aware), 08:00-17:00 local time on each date: --ny New York, --london London
-SESSION = "America/New_York" if "--ny" in sys.argv else "Europe/London" if "--london" in sys.argv else None
-SNAME = {"America/New_York": "NY", "Europe/London": "London"}.get(SESSION)
+# --lnny: London open to New York close (08:00 London - 17:00 New York), the user's 6 Dec "London + New York only"
+LNNY = "--lnny" in sys.argv
+SESSION = ("America/New_York" if "--ny" in sys.argv else "Europe/London" if "--london" in sys.argv or LNNY else None)
+SNAME = "London+NY" if LNNY else {"America/New_York": "NY", "Europe/London": "London"}.get(SESSION)
 NY = SESSION is not None
 DATE, TF, OUT = ARGS[0], ARGS[1], ARGS[2]
 END_DATE = ARGS[3] if len(ARGS) > 3 else DATE   # optional last IST date (inclusive) for a range
@@ -45,7 +47,7 @@ df["time"] = pd.to_datetime(df.t, unit="s", utc=True)
 start = pd.Timestamp(DATE, tz="UTC") - IST; end = pd.Timestamp(END_DATE, tz="UTC") - IST + pd.Timedelta(days=1)
 if NY:   # the session's own window; swings before it still count as a zone's first swing (LOOKBACK_H)
     start = pd.Timestamp(DATE + " 08:00", tz=SESSION).tz_convert("UTC")
-    end = pd.Timestamp(END_DATE + " 17:00", tz=SESSION).tz_convert("UTC")
+    end = pd.Timestamp(END_DATE + " 17:00", tz="America/New_York" if LNNY else SESSION).tz_convert("UTC")
 # widest box per timeframe, from the user's boxes: M5/M15 up to ~3.6, H1 ~5.7, H4 ~6.7 (5 Dec H4 edits: 4190-4203
 # trimmed to 4196.6-4203.25, new boxes 5.5-6.6 wide) - wider timeframes, but not in proportion to the candles
 WSCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.2, "H1": 1.6, "H4": 1.85}.get(TF, 1.0)

@@ -63,6 +63,7 @@ def cached(key: tuple, ttl: float, producer) -> bytes:
 ALGO_TF = {"M1": "M5", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1", "H4": "H4"}
 ALGO_DAYS = {"M5": 5, "M15": 10, "M30": 20, "H1": 30, "H4": 60}
 ALGO_DATES = ("2026-11-27", "2026-11-27")   # the user, 6 Dec: only 27 Nov resistance zones; None = last ALGO_DAYS
+ALGO_SESSION = ["--lnny"]   # the user, 6 Dec: zones only in the London + New York session; [] = whole day
 ALGO_SIDES = {"resistance"}   # the user, 6 Dec: "only make resistance" - add "support" to bring support zones back
 FINDER = Path(__file__).resolve().parent.parent / "tools" / "swing_zones.py"
 _algo_locks: dict[tuple, threading.Lock] = {}
@@ -85,7 +86,7 @@ def algo_zone_payload(symbol: str, tf: str, last_t: int) -> dict:
             start, end = (datetime.fromisoformat(d).date() for d in ALGO_DATES)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "zones.json"
-            run = subprocess.run([sys.executable, str(FINDER), start.isoformat(), tf, str(out), end.isoformat()],
+            run = subprocess.run([sys.executable, str(FINDER), start.isoformat(), tf, str(out), end.isoformat(), *ALGO_SESSION],
                                  cwd=str(FINDER.parent.parent), capture_output=True, text=True, timeout=180)
             if run.returncode != 0 or not out.exists():
                 raise ApiError(500, f"zone finder failed: {(run.stderr or run.stdout).strip()[-300:]}")

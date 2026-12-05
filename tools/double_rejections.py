@@ -7,7 +7,8 @@ at the same level, mark a zone - even when it is small or near other zones (tool
   - band: bottom = the higher body top of the two swing candles, top = the lower wick tip of the two,
     kept MIN_W..MAX_W wide (the user's 1 Dec zone 3621.82-3624.25 sat on swings 3627.59/3622.27 and 3624.80)
   - box: from the first swing to END_BARS candles past the second one
-Day = IST calendar day. Usage: double_rejections.py YYYY-MM-DD TF OUT.json [END-DATE]
+  - wick cluster: 3+ upper wicks stopping within 0.5 pt of each other inside 3 h (the user's 27 Nov 3653.56-3655.12)
+Day = IST calendar day. Usage: double_rejections.py YYYY-MM-DD TF OUT.json [END-DATE] [--lnny]
 """
 import json
 import sqlite3
@@ -17,14 +18,18 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
-DATE, TF, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
-END_DATE = sys.argv[4] if len(sys.argv) > 4 else DATE
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+DATE, TF, OUT = ARGS[0], ARGS[1], ARGS[2]
+END_DATE = ARGS[3] if len(ARGS) > 3 else DATE
+LNNY = "--lnny" in sys.argv   # London open (08:00 London) to New York close (17:00 New York) only
 WSCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.2, "H1": 1.6, "H4": 1.85}.get(TF, 1.0)
 SCALE = {"M5": 1.0, "M15": 1.0, "M30": 1.4, "H1": 2.0, "H4": 4.0}.get(TF, 1.0)
 MAX_W, MIN_W, AWAY = 3.6 * WSCALE, 1.1 * SCALE, 3.0 * SCALE
 SIDE = 2
 SPREAD = 2.0 * SCALE        # wick tips this close: the top is their average
 GAP = 1.0 * SCALE           # a wick this close under a body still rejects at that body
+CLUSTER_TOL = 0.5 * SCALE   # wick-cluster: 3+ wick tips within this many points of each other
+CLUSTER_N, CLUSTER_H = 3, 3.0
 MAX_GAP_H = 12.0          # the two rejections must come within this many hours
 END_BARS = {"M5": 18, "M15": 16, "M30": 8, "H1": 4}.get(TF, 4)
 IST = pd.Timedelta(hours=5, minutes=30)
@@ -35,6 +40,9 @@ df = pd.DataFrame(c.execute("select t,o,h,l,c from candles where symbol='XAUUSD'
 df["time"] = pd.to_datetime(df.t, unit="s", utc=True)
 start = pd.Timestamp(DATE, tz="UTC") - IST
 end = pd.Timestamp(END_DATE, tz="UTC") - IST + pd.Timedelta(days=1)
+if LNNY:   # the rejection that confirms a zone must fall in the session; the first one may come before it
+    start = pd.Timestamp(DATE + " 08:00", tz="Europe/London").tz_convert("UTC")
+    end = pd.Timestamp(END_DATE + " 17:00", tz="America/New_York").tz_convert("UTC")
 df = df[(df.time >= start - pd.Timedelta(hours=6)) & (df.time < end + pd.Timedelta(hours=24))].reset_index(drop=True)
 hi, lo = df.high.values, df.low.values
 top = df[["open", "close"]].max(axis=1).values
@@ -69,8 +77,31 @@ for a_i, a in enumerate(swings):
         e = min(b + END_BARS, len(df) - 1)
         zones.append({"low": round(z_lo, 2), "high": round(z_hi, 2), "side": "resistance",
                       "start": df.time[a].isoformat(), "end": df.time[e].isoformat(), "touches": 2,
-                      "kinds": ["double"], "swings": [round(hi[a], 2), round(hi[b], 2)]})
+                      "kinds": ["double"], "swings": [round(float(hi[a]), 2), round(float(hi[b]), 2)]})
         break
+
+# Wick clusters (the user's 27 Nov M5 zone 3653.56-3655.12): 3+ candles whose upper wicks stop within CLUSTER_TOL
+# of each other inside CLUSTER_H hours, no candle closing above them in between, and price leaving the level
+# (AWAY) between the first and last wick. Zone: from the highest wick tip down to MIN_W under the lowest.
+wicky = [i for i in range(len(df)) if hi[i] - top[i] >= 0.3 * SCALE]
+for n, a in enumerate(wicky):
+    group = [a]
+    for b in wicky[n + 1:]:
+        if (df.time[b] - df.time[a]).total_seconds() / 3600 > CLUSTER_H:
+            break
+        if max(hi[x] for x in group + [b]) - min(hi[x] for x in group + [b]) <= CLUSTER_TOL:
+            group.append(b)
+    if len(group) < CLUSTER_N or not (start <= df.time[group[-1]] < end):
+        continue
+    f, l = group[0], group[-1]
+    cap, floor = max(hi[x] for x in group), min(hi[x] for x in group)
+    if max(df.close.values[f:l + 1]) > cap or floor - min(lo[f:l + 1]) < AWAY:
+        continue
+    e = min(l + END_BARS, len(df) - 1)
+    zones.append({"low": round(min(floor - MIN_W, cap - MIN_W), 2), "high": round(cap, 2), "side": "resistance",
+                  "start": df.time[f].isoformat(), "end": df.time[e].isoformat(), "touches": len(group),
+                  "kinds": ["wicks"], "swings": [round(float(hi[x]), 2) for x in group]})
+zones.sort(key=lambda z: z["start"])
 
 # overlapping double rejections at one level: keep the first (earliest) one
 kept = []
